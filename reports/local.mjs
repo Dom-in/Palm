@@ -7,9 +7,9 @@ import { pathToFileURL } from "node:url";
 import worker from "./worker.js";
 
 /** The part of D1 the worker uses. */
-export function d1(file = ":memory:") {
+export function d1(file = ":memory:", schema = new URL("schema.sql", import.meta.url)) {
   const db = new DatabaseSync(file);
-  db.exec(readFileSync(new URL("schema.sql", import.meta.url), "utf8"));
+  db.exec(readFileSync(schema, "utf8"));
   const prepare = (sql, values = []) => ({
     bind: (...v) => prepare(sql, v.map((x) => (x instanceof ArrayBuffer ? new Uint8Array(x) : x))),
     all: async () => ({ results: db.prepare(sql).all(...values) }),
@@ -33,11 +33,11 @@ export function d1(file = ":memory:") {
   };
 }
 
-export function serve(env, port = 0) {
+export function serve(env, port = 0, app = worker) {
   const server = createServer(async (req, res) => {
     const parts = [];
     for await (const p of req) parts.push(p);
-    const r = await worker.fetch(new Request(`http://${req.headers.host}${req.url}`, { method: req.method, headers: req.headers, body: parts.length ? Buffer.concat(parts) : undefined }), env);
+    const r = await app.fetch(new Request(`http://${req.headers.host}${req.url}`, { method: req.method, headers: req.headers, body: parts.length ? Buffer.concat(parts) : undefined }), env);
     res.writeHead(r.status, Object.fromEntries(r.headers));
     res.end(Buffer.from(await r.arrayBuffer()));
   });

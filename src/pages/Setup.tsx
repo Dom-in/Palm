@@ -5,7 +5,7 @@ import { Button, useStore } from "../ui";
 import logo from "../logo.svg";
 import { t } from "../i18n";
 import { Loaders } from "./Loaders";
-import { isVodka } from "./Vodka";
+import { CONTINUED, isVodka } from "./Vodka";
 
 function Pick({ title, text, value, found, searched, onPick, onBrowse }: {
   title: string;
@@ -26,7 +26,7 @@ function Pick({ title, text, value, found, searched, onPick, onBrowse }: {
           <span>
             <b className="path">{c.path}</b>
             <small>
-              {isVodka(c.path) && `${t("Discontinued, used as a custom runner")} · `}
+              {isVodka(c.path) && `${CONTINUED.test(c.path) ? t("Used as a custom runner") : t("Discontinued, used as a custom runner")} · `}
               {c.version ? t("Found through {how}, version {version}", { how: t(c.foundBy), version: c.version }) : t("Found through {how}", { how: t(c.foundBy) })}
             </small>
           </span>
@@ -53,7 +53,7 @@ export function Setup() {
     setBusy(true);
     await s.attempt(async () => {
       const f = await api.findFolders();
-      // Vodka is discontinued: still there to choose, after the others and never chosen by itself.
+      // Vodka is discontinued and Vodka Continued not official: still there to choose, after the others and never chosen by itself.
       const ours = f.runners.filter((r) => !isVodka(r.path));
       setFound({ ...f, runners: [...ours, ...f.runners.filter((r) => isVodka(r.path))] });
       // Several installs can exist, so only a single match is chosen for the user.

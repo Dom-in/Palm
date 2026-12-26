@@ -354,7 +354,46 @@ export type AiContext = { diagnostics: string; log: string[]; problems: Problem[
 /** The GitHub sign-in; the token itself never reaches the interface. */
 export type GitHub = { login: string | null; device: boolean; dropped: boolean };
 
+// ---- Community modpacks, as in src-tauri/src/modpacks.rs
+
+export type PackRunner = { kind: "specific" | "custom" | "universal" | ""; name: string; /** Where to get a custom runner. */ link: string };
+/** `programs`: what the pack's creator says about programs in it. `version` null: always the newest. */
+export type PackMod = { uid: string; name: string; version: string | null; programs: { file: string; why: string }[] };
+export type PackDraft = { name: string; about: string; runner: PackRunner; intensity: string; mods: PackMod[] };
+export type PackChange = { version: number; at: string; note: string; changes: { added: string[]; removed: string[]; changed: { name: string; from: string | null; to: string | null }[]; info: string[] } };
+/** `mods` and `history` come only with a pack opened by itself. */
+export type Pack = PackDraft & { id: string; creator: string; version: number; created: string; updated: string; count: number; programs: number; faces: string[]; history: PackChange[] };
+export type PackStep = { uid: string; act: "install" | "update" | "have" | "newer" | "kept" | "gone"; have: string | null };
+export type PackOpen = {
+  pack: Pack;
+  mine: boolean;
+  /** Does the runner in use fit? "custom" and "unknown": only the user can say. */
+  fit: { state: "fits" | "none" | "other" | "needsCustom" | "custom" | "unknown"; runner: string; switchTo: string | null };
+  steps: PackStep[];
+  here: PackHere | null;
+  /** Installed mods an earlier version brought that are no longer in it. */
+  leaving: { id: string; name: string }[];
+};
+export type PackHere = { id: string; name: string; version: number; runnerDir: string; at: string; added: string[]; missing: string[] };
+/** `latest` null: not known right now. */
+export type PackFollowed = PackHere & { latest: number | null; gone: boolean };
+export type PackProgram = { file: string; size: number; kind: "setup" | "runtime" | "updater" | "converter" | "settings" | "launcher" | "unknown"; place: "alone" | "inside" | "beside"; /** The mod author's own words. */ said: string | null };
+/** What a mod's download holds. "later": only known once downloaded. */
+export type Scan = { state: "clean" | "programs" | "later" | "gone" | "failed"; why: string | null; version: string | null; size: number; sha256: string | null; programs: PackProgram[]; odd: { file: string; why: string }[]; allowed: boolean };
+
 export const api = {
+  packsList: (q: string, runner: string, intensity: string, sort: string, page: number) => invoke<{ packs: Pack[]; more: boolean; total: number }>("packs_list", { q, runner, intensity, sort, page }),
+  packsMine: () => invoke<{ name: string; packs: Pack[] }>("packs_mine"),
+  packsHere: () => invoke<PackFollowed[]>("packs_here"),
+  packOpen: (id: string) => invoke<PackOpen>("pack_open", { id }),
+  packScan: (uid: string, version: string | null) => invoke<Scan>("pack_scan", { uid, version }),
+  /** With `id`, a new version of the user's own pack, made from version `base`. */
+  packPublish: (draft: PackDraft, name: string, id: string | null, base: number | null, note: string) => invoke<Pack>("pack_publish", { draft, name, id, base, note }),
+  packDelete: (id: string) => invoke<void>("pack_delete", { id }),
+  packDone: (id: string, name: string, version: number, added: string[], missing: string[]) => invoke<void>("pack_done", { id, name, version, added, missing }),
+  packForget: (id: string) => invoke<void>("pack_forget", { id }),
+  /** The creator's key; with `set`, use that one and return its creator's name. */
+  packKey: (set?: string) => invoke<string>("pack_key", { set: set ?? null }),
   boot: () => invoke<Boot>("boot"),
   dismissNotice: () => invoke<void>("dismiss_notice"),
   /** Let the program in this one mod through; with a path, only in that file of the user's own. */

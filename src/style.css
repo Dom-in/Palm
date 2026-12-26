@@ -5297,3 +5297,458 @@ main > .tools + .week {
     width: 168px;
   }
 }
+
+/* Community modpacks */
+.grid.packs {
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+}
+.pack-find {
+  display: grid;
+  gap: 12px;
+}
+.pack {
+  display: flex;
+  flex-direction: column;
+}
+.pack .info {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 7px;
+}
+.pack h3 {
+  margin: 2px 0 0;
+}
+.pack > .info > small {
+  margin-top: -5px;
+}
+.pack .by {
+  margin-top: auto;
+}
+.pack-own {
+  position: relative;
+  z-index: 1;
+  flex-wrap: nowrap;
+}
+.pack-about {
+  display: -webkit-box;
+  min-height: 3em;
+  overflow: hidden;
+  color: #cbc0d4;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.pack-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.pack-faces {
+  display: grid;
+  gap: 2px;
+  aspect-ratio: 5 / 2;
+  overflow: hidden;
+  place-items: center;
+  color: rgb(255 255 255 / 0.5);
+  background: linear-gradient(120deg, color-mix(in srgb, var(--accent) 38%, transparent), color-mix(in srgb, var(--purple) 32%, transparent) 60%, color-mix(in srgb, var(--accent-2) 26%, transparent));
+}
+.pack-faces .art {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  min-height: 0;
+  border-radius: 0;
+}
+.pack-faces:is(.n3, .n4) .cover b {
+  font-size: 15px;
+}
+.pack-faces.n2,
+.pack-faces.n4 {
+  grid-template: 1fr / 1fr 1fr;
+}
+.pack-faces.n3 {
+  grid-template: 1fr / 1fr 1fr 1fr;
+}
+.pack-faces.n4 {
+  grid-template-rows: 1fr 1fr;
+}
+.pack-marks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.pack-for,
+.pack-load,
+.pack-exe,
+.pack-count,
+.pack-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: rgb(255 255 255 / 0.05);
+  color: #cbc0d4;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.pack-for.universal {
+  color: var(--cyan);
+  border-color: color-mix(in srgb, var(--cyan) 35%, transparent);
+}
+.pack-for.custom {
+  color: var(--orange);
+  border-color: color-mix(in srgb, var(--orange) 35%, transparent);
+}
+.pack-for.yes > svg:last-child {
+  color: var(--green);
+}
+.pack-for.no > svg:last-child {
+  color: var(--red);
+}
+.pack-for.specific.yes {
+  color: var(--green);
+  border-color: color-mix(in srgb, var(--green) 35%, transparent);
+}
+.pack-load > span {
+  display: inline-flex;
+  align-items: end;
+  gap: 2px;
+}
+.pack-load i {
+  width: 3px;
+  height: 5px;
+  border-radius: 1px;
+  background: rgb(255 255 255 / 0.2);
+}
+.pack-load i:nth-child(2) {
+  height: 7px;
+}
+.pack-load i:nth-child(3) {
+  height: 9px;
+}
+.pack-load i:nth-child(4) {
+  height: 11px;
+}
+.pack-load.light {
+  color: var(--green);
+}
+.pack-load.moderate {
+  color: var(--yellow);
+}
+.pack-load.heavy {
+  color: var(--orange);
+}
+.pack-load.very-heavy {
+  color: var(--red);
+}
+.pack-load .on {
+  background: currentColor;
+}
+.pack-exe.some {
+  color: var(--yellow);
+  border-color: color-mix(in srgb, var(--yellow) 40%, transparent);
+  background: color-mix(in srgb, var(--yellow) 10%, transparent);
+}
+.pack-tag {
+  margin-left: 6px;
+  color: var(--accent);
+}
+.pack-more {
+  justify-content: center;
+}
+.pack-lines,
+.pack-warns {
+  display: grid;
+  gap: 10px;
+}
+.pack-lines li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.pack-lines li > * {
+  flex: none;
+  margin: 0;
+}
+.pack-lines li > div {
+  flex: 1;
+  min-width: 0;
+}
+.pack-lines small,
+.pack-mods small {
+  display: block;
+}
+.pack-hero {
+  display: grid;
+  grid-template-columns: minmax(200px, 320px) minmax(0, 1fr);
+  gap: 22px;
+}
+.pack-hero > * {
+  margin: 0;
+}
+.pack-hero > div:last-child > * + * {
+  margin-top: 10px;
+}
+.pack-hero .pack-faces {
+  aspect-ratio: 16 / 10;
+  align-self: start;
+  border-radius: 12px;
+}
+.note > div > * + * {
+  margin-top: 6px;
+}
+.pack-warn {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--yellow) 38%, transparent);
+  border-radius: var(--r);
+  background: color-mix(in srgb, var(--yellow) 7%, transparent);
+}
+.pack-warn header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--yellow);
+}
+.pack-prog {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgb(0 0 0 / 0.22);
+}
+.pack-prog .facts {
+  margin-top: 6px;
+  font-size: 14px;
+}
+.pack-warn code,
+.pack-odd code {
+  font: 600 13px Consolas, monospace;
+}
+.pack-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+.pack-pick .btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.pack-odd {
+  display: block;
+  margin-top: 10px;
+}
+.pack-odd b {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pack-odd ul {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+.pack-mods {
+  display: grid;
+  gap: 6px;
+}
+.pack-mods li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 6px 12px 6px 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgb(255 255 255 / 0.03);
+}
+.pack-mods li > svg {
+  flex: none;
+  margin-left: 8px;
+}
+.pack-mods li.tall {
+  align-items: start;
+  padding-block: 12px;
+}
+.pack-mods li > div:not(.art) {
+  flex: 1;
+  min-width: 0;
+}
+.pack-mods .field {
+  margin-top: 10px;
+}
+.pack-mods .art {
+  flex: none;
+  width: 70px;
+  height: 40px;
+  aspect-ratio: auto;
+  border-radius: 7px;
+}
+.pack-mods .art .cover b {
+  display: none;
+}
+.pack-mods b button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: inherit;
+  text-align: left;
+}
+.pack-mods b button:hover {
+  color: var(--accent);
+}
+.pack-mods .busy {
+  border-color: var(--accent);
+}
+.pack-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--soft);
+  font-size: 13.5px;
+}
+.pack-mods .ok .pack-act,
+.ok-text {
+  color: var(--green);
+}
+.pack-act.bad {
+  color: var(--yellow);
+}
+.pack-pickable {
+  max-height: 46vh;
+  margin: 12px 0;
+  overflow-y: auto;
+}
+.pack-log {
+  display: grid;
+  gap: 14px;
+  margin-left: 6px;
+  padding-left: 18px;
+  border-left: 2px solid var(--line-hi);
+  list-style: none;
+}
+.pack-log p {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.pack-log ul {
+  color: var(--soft);
+  font-size: 14px;
+}
+.pack-log .plus {
+  color: var(--green);
+}
+.pack-log .minus {
+  color: var(--red);
+}
+.pack-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+.pack-steps button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 14px 5px 6px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: none;
+  color: var(--soft);
+  font-weight: 600;
+}
+.pack-steps i {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--raised);
+  font: 600 13px Barlow;
+}
+.pack-steps [aria-current] {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  color: var(--text);
+}
+.pack-steps [aria-current] i {
+  background: var(--accent);
+  color: var(--ink);
+}
+.pack-form textarea {
+  resize: vertical;
+}
+.seg.pack-kinds {
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+}
+.pack-kinds button {
+  gap: 12px;
+}
+.pack-kinds button > svg,
+.pack-kinds .pack-load {
+  flex: none;
+}
+.pack-kinds .pack-load {
+  border: 0;
+  background: none;
+  padding: 0;
+}
+
+/* The tour glides from one thing to the next. */
+.tour .guide-hole {
+  padding: 0;
+  background: none;
+  transition: left 0.38s var(--ease), top 0.38s var(--ease), width 0.38s var(--ease), height 0.38s var(--ease);
+}
+.tour .guide-tip {
+  bottom: auto;
+  width: min(390px, calc(100vw - 24px));
+  box-shadow: 0 18px 50px #000a;
+  transition: left 0.38s var(--ease), top 0.38s var(--ease);
+}
+.tour-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.tour-dots {
+  display: flex;
+  gap: 5px;
+}
+.tour-dots i {
+  width: 16px;
+  height: 4px;
+  border-radius: 4px;
+  background: rgb(255 255 255 / 0.16);
+  transition: width 0.3s var(--ease), background 0.3s;
+}
+.tour-dots .done {
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.tour-dots .now {
+  width: 30px;
+  background: var(--accent);
+}
+.tour-say {
+  animation: rise 0.3s var(--ease);
+}
+.tour .push {
+  flex: 1;
+}
+@media (max-width: 1100px) {
+  .pack-hero {
+    grid-template-columns: 1fr;
+  }
+  .pack-hero .pack-faces {
+    aspect-ratio: 4 / 1;
+  }
+}

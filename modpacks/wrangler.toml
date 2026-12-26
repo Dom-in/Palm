@@ -1,0 +1,21 @@
+name = "palm-modpacks"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+# Its request logs would hold the addresses of users.
+[observability]
+enabled = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "palm-modpacks"
+# Not a secret. `npx wrangler d1 create palm-modpacks` prints it.
+database_id = "4349d08e-77af-4e50-afa9-b4a8a4a6fda1"
+
+# At most 10 changes a minute from one address. The address is not stored.
+[[ratelimits]]
+name = "LIMIT"
+namespace_id = "7302"
+simple = { limit = 10, period = 60 }

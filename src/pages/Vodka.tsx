@@ -2,7 +2,10 @@ import { FolderCheck, Info, Layers, Save, TriangleAlert } from "lucide-react";
 import { Button, Modal } from "../ui";
 import { t } from "../i18n";
 
+/** Vodka or Vodka Continued: neither is an official runner. */
 export const isVodka = (exe: string) => /[\\/]vodka[^\\/]*\.exe$/i.test(exe);
+/** Others carry Vodka on under this name, so it is not discontinued. As in runner.rs. */
+export const CONTINUED = /[\\/]vodka[^\\/]*continued[^\\/]*\.exe$/i;
 
 /** Vodka's end and what still works, in one place under Runners. */
 export const VodkaNote = () => (

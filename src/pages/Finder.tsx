@@ -21,6 +21,7 @@ export function Finder({ onClose }: { onClose: () => void }) {
   const all: Hit[] = [
     { name: t("Home"), kind: t("Page"), go: () => s.go("home") },
     { name: t("Discover"), kind: t("Page"), go: () => s.go("discover") },
+    { name: t("Modpacks"), kind: t("Page"), go: () => s.go("modpacks") },
     { name: t("Your mods (Installed)"), kind: t("Page"), go: () => s.go("installed") },
     { name: t("Downloads"), kind: t("Page"), go: () => s.go("downloads") },
     { name: t("Key bindings"), kind: t("Page"), go: () => s.go("keys") },

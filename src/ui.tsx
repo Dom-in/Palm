@@ -2,12 +2,13 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { Ban, Car, Check, RotateCw, Save, CircleHelp, Download, Gamepad2, Hammer, Heart, ListPlus, Loader2, type LucideIcon, Map as MapIcon, Palmtree, Plug, Radio, Shapes, Shirt, SlidersHorizontal, Sparkles, Star, ThumbsUp, Trash2, TriangleAlert, Users, Wrench, X } from "lucide-react";
 import { ago, api, CATEGORIES, day, SOURCES, thumb, VICEHOOK, VISE, type Boot, type Catalogue, type Draft, type Finding, type Installed, type Item, type Listed, type ModInfo, type Report, type Updates, type Word } from "./api";
 import type { Job, Target } from "./install";
+import type { usePacks } from "./packs";
 import type { AiCase } from "./pages/AskAi";
 import { en, locale, t, tn, tr } from "./i18n";
 import { said } from "./modtext";
 import { play } from "./sound";
 
-export type Page = "home" | "discover" | "installed" | "downloads" | "runners" | "keys" | "help" | "settings";
+export type Page = "home" | "discover" | "modpacks" | "installed" | "downloads" | "runners" | "keys" | "help" | "settings";
 
 export type Store = {
   boot: Boot;
@@ -41,6 +42,8 @@ export type Store = {
   stepMod: (uid: string) => void;
   jobs: Record<string, Job>;
   install: (t: Target) => void;
+  /** The modpack being installed, and how to start one. */
+  packs: ReturnType<typeof usePacks>;
   /** Install the version these mods had once more, one after the other, because files of theirs are gone. */
   putBack: (list: Installed[]) => void;
   toast: (text: string, bad?: boolean) => void;

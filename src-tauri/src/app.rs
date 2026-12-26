@@ -24,6 +24,7 @@ use crate::{
     handoff,
     known,
     library::{self, Install, Library, Preview, RecFile, Record},
+    modpacks,
     net::Net,
     plan::{self, Place, Plan},
     pe, places, play, policy, relocate, report, runnerkeys,
@@ -1024,7 +1025,11 @@ async fn releases(s: Tauri<'_, App>, uid: String, fresh: bool) -> Res<Vec<forge:
 }
 
 pub(crate) async fn releases_now(s: &App, uid: &str, fresh: bool) -> Result<Vec<forge::Release>> {
-    let m = s.find(uid)?;
+    releases_of(s, s.find(uid)?, fresh).await
+}
+
+/// Also for a mod that is on no list here.
+pub(crate) async fn releases_of(s: &App, m: ModInfo, fresh: bool) -> Result<Vec<forge::Release>> {
     if m.repo.is_empty() && m.source == aviary::ID {
         return aviary::versions(&s.net, &m, fresh).await;
     }
@@ -1079,7 +1084,10 @@ async fn pictures(s: Tauri<'_, App>, uid: String) -> Res<Vec<String>> {
 }
 
 pub(crate) async fn readme_now(s: &App, uid: &str) -> Result<String> {
-    let m = s.find(uid)?;
+    readme_of(s, s.find(uid)?).await
+}
+
+pub(crate) async fn readme_of(s: &App, m: ModInfo) -> Result<String> {
     if let Some(page) = sources::page(&s.net, &m, false).await {
         return page.map(|p| p.about);
     }
@@ -1908,7 +1916,7 @@ fn from_test_version(list: &[forge::Release], have: &str) -> Option<String> {
 
 /// Tags with numbers compare by number; anything else counts as new when it differs.
 /// `-rc.1` and the like are left out: a site often names a version without them.
-fn is_newer(tag: &str, have: &str) -> bool {
+pub(crate) fn is_newer(tag: &str, have: &str) -> bool {
     match (plan::first_version(tag), plan::first_version(have)) {
         (Some(a), Some(b)) => plan::cmp_version(&a, &b).is_gt(),
         _ => tag != have,
@@ -2626,7 +2634,7 @@ fn add_target(s: Tauri<App>, exe: PathBuf, test: Option<bool>) -> Res<Boot> {
         let exe = runner::vodka_in(&exe).unwrap_or(exe);
         let (exe, launcher) = runner::picked(exe, &local())?;
         let r = runner::inspect(&exe, None, None)?;
-        ensure!(["Vodka", "Shadder", runner::LMB, runner::SUSPECT].contains(&r.name.as_str()) || r.custom, "Palm supports Shadder, LMB, Suspect and a custom folder here");
+        ensure!(["Vodka", runner::CONTINUED, "Shadder", runner::LMB, runner::SUSPECT].contains(&r.name.as_str()) || r.custom, "Palm supports Shadder, LMB, Suspect and a custom folder here");
         let mut set = s.settings();
         let launcher = launcher.or_else(|| suspect_launcher(&set).filter(|_| r.name == runner::SUSPECT));
         if let Some(t) = test {
@@ -4023,7 +4031,8 @@ pub fn run() {
             start_game, save_list, save_now, save_restore, save_forget, mod_sets, set_action, last_crash, last_played,
             options_list, options_read, options_write, browser_files, palm_notes, notes_seen, vodka_seen, add_target, set_runner_test, forget_target, copy_preview, copy_mods, copy_undo, game_mods, move_preview, move_runner, move_undo, move_keep, share_saves, runner_saves, saves_missing_mods, import_saves,
             github_state, github_sign_in, github_sign_out, github_device_start, github_device_wait, github_device_cancel, ai_context,
-            report::report_state, report::report_make, report::report_send, report::report_mail, report::report_answer, report::report_reopen, report::report_seen, report::report_retry, report::report_drop, report::report_save
+            report::report_state, report::report_make, report::report_send, report::report_mail, report::report_answer, report::report_reopen, report::report_seen, report::report_retry, report::report_drop, report::report_save,
+            modpacks::packs_list, modpacks::packs_mine, modpacks::pack_open, modpacks::pack_scan, modpacks::pack_publish, modpacks::pack_delete, modpacks::pack_key, modpacks::packs_here, modpacks::pack_done, modpacks::pack_forget
         ])
         .run(context)
         .expect("Palm could not start");

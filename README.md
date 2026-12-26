@@ -108,6 +108,7 @@ Palm updates itself when it starts. Every update is checked against Palm's signi
 | --- | --- |
 | Home | Start the game, switch mod sets, see updates, new mods and anything that needs attention |
 | Discover | Browse by type and source, search, filter and sort GTA VI mods, save favourites, keep your own lists, and install one with a click. Each tile shows its source and, where the source gives them, stars, likes and downloads. Mods of the week shows up to five well-liked mods that are confirmed to work |
+| Modpacks | Collections of mods that users share. Search them, see their runner, how demanding they are and what changed in each version, check every mod for programs (.exe) first, and install or update the whole collection. Publish your own and keep it up to date |
 | Your mods (bottom left, `Ctrl I`) | VISE and ViceHook on top, with their menus and switches, then every mod as a tile or in a list, with the tabs All mods, Enabled, Disabled and Updates, a search, a type filter and sorting. A tile shows the installed version, a waiting update and possible problems, and links to the mod's page and settings. Click it for everything else. The list also shows mod sets and files put there by hand. Tools holds mod sets, loaders, files put there by hand, and sharing or copying your list |
 | Key bindings (under Search) | Which mod uses which key, keys two mods share, changing a key in place, and switching single keys or controller buttons off |
 | Downloads | Progress, pause, resume, cancel, retry, one by one or all at once |
@@ -228,6 +229,8 @@ When an install runs into a problem, "Ask an AI" prepares a request with what yo
 
 How the inbox works and how to set one up is in [reports/README.md](reports/README.md).
 
+**Modpacks** asks Palm's modpack server for the list when you open the page. When you publish, only the list of mods, your texts and the creator name you choose are sent, never mod files. How the server works is in [modpacks/README.md](modpacks/README.md).
+
 </details>
 
 <details>
@@ -334,6 +337,7 @@ src-tauri/src/
   compat.rs      builds the report
   keys.rs        reads hotkeys from settings files
   policy.rs      what Palm declines to list or install
+  modpacks.rs    community modpacks: publish, compare, look for programs
   library.rs     install, update, uninstall, switch, undo, records
   foundation.rs  VISE and ViceHook as packages, with the mods that need them
   known.rs       recognises files put there by hand; sources/known_files.json

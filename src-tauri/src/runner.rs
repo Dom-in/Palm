@@ -124,11 +124,11 @@ pub fn version_of(exe: &Path) -> Option<String> {
     .or_else(|| version(dir))
 }
 
-/// "Vodka", "Shadder", "LMB" or "Suspect" from the exe's own name and place, even when the file is gone.
+/// "Vodka", "Vodka Continued", "Shadder", "LMB" or "Suspect" from the exe's own name and place, even when the file is gone.
 pub fn kind(exe: &Path) -> Option<&'static str> {
     let n = exe.file_name()?.to_str()?.to_ascii_lowercase();
     if n.starts_with("vodka") {
-        Some("Vodka")
+        Some(if n.contains("continued") { CONTINUED } else { "Vodka" })
     } else if is_shadder(&n) {
         Some("Shadder")
     } else if n.starts_with("larp") && is_runner_name(&n) && lmb_home(exe.parent()?).is_some() {
@@ -229,21 +229,20 @@ pub fn picked(exe: PathBuf, local: &Path) -> Result<(PathBuf, Option<PathBuf>)> 
 
 /// Vodka is discontinued and set up as a custom runner. Palm still knows its layout, so for a folder that
 /// holds it that is used: as a plain folder, native mods would land beside vodka.exe, where nothing loads them.
+/// Vodka Continued has the same layout, and comes first where both lie together.
 pub fn vodka_in(dir: &Path) -> Option<PathBuf> {
     if !is_custom(dir) {
         return None;
     }
-    let usual = dir.join("vodka.exe");
-    if usual.is_file() {
-        return Some(usual);
-    }
-    let mut all: Vec<PathBuf> = fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(|p| kind(p) == Some("Vodka") && is_runner_name(&p.file_name().unwrap_or_default().to_string_lossy()) && p.is_file()).collect();
-    all.sort();
+    let mut all: Vec<PathBuf> = fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(|p| matches!(kind(p), Some("Vodka" | CONTINUED)) && is_runner_name(&p.file_name().unwrap_or_default().to_string_lossy()) && p.is_file()).collect();
+    all.sort_by_key(|p| (kind(p) == Some(CONTINUED), p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("vodka.exe")), p.clone()));
     all.pop()
 }
 
 /// larp-more-better, by the short name its own launcher uses.
 pub const LMB: &str = "LMB";
+/// Others carry Vodka on under this name. Same layout, but not discontinued and not official: a custom runner.
+pub const CONTINUED: &str = "Vodka Continued";
 pub const LMB_LAUNCHER: &str = "larp-launcher.exe";
 
 /// LMB keeps its engine in `bin`, and its launcher, settings, saves and a second `mods` one
@@ -1108,6 +1107,19 @@ pub mod tests {
         fs::remove_file(dir.join("vodka-offline.exe")).unwrap();
         assert_eq!(vodka_in(dir), None, "its launcher is no runner");
         assert_eq!(vodka_in(&dir.join("gone")), None);
+    }
+
+    /// It has Vodka's layout, but is not the discontinued Vodka.
+    #[test]
+    fn vodka_continued_is_a_runner_of_its_own() {
+        let (_t, exe) = fixture();
+        let dir = exe.parent().unwrap();
+        let own = dir.join("Vodka-Continued.exe");
+        fs::write(&own, "MZ").unwrap();
+        assert_eq!(vodka_in(dir).and_then(|e| e.file_name().map(|n| n.to_ascii_lowercase())), Some("vodka-continued.exe".into()), "also with a vodka.exe beside it");
+        let r = inspect(&own, None, None).unwrap();
+        assert_eq!((r.name.as_str(), &r.native_dir, r.is_vodka, r.custom), (CONTINUED, &dir.join("mods"), true, false));
+        assert_eq!((kind(&own), kind(&exe), kind(&dir.join("vodka-offline.exe"))), (Some(CONTINUED), Some("Vodka"), Some("Vodka")));
     }
 
     #[test]

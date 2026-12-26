@@ -11,6 +11,11 @@ const MOST: u32 = 8 << 20;
 
 /// The first program in the archive. `None` also when the server or the archive does not say.
 pub async fn program(net: &Net, url: &str) -> Option<String> {
+    files(net, url).await?.into_iter().map(|(f, _)| f).find(|f| policy::is_program(f))
+}
+
+/// Every file in the archive with its unpacked size. `None` when the server or the archive does not say.
+pub async fn files(net: &Net, url: &str) -> Option<Vec<(String, u64)>> {
     tokio::time::timeout(Duration::from_secs(15), async {
         // GitHub's file store does not answer "the last bytes", so the size comes first.
         let size: u64 = {
@@ -20,8 +25,8 @@ pub async fn program(net: &Net, url: &str) -> Option<String> {
         let tail = part(net, url, &format!("bytes={}-{}", size.saturating_sub(TAIL), size.checked_sub(1)?)).await?;
         let (at, len, end) = list(&tail)?;
         match end.checked_sub(len as usize) {
-            Some(from) => first(&tail[from..end]),
-            None if len <= MOST => first(&part(net, url, &format!("bytes={at}-{}", at as u64 + len as u64 - 1)).await?),
+            Some(from) => names(&tail[from..end]),
+            None if len <= MOST => names(&part(net, url, &format!("bytes={at}-{}", at as u64 + len as u64 - 1)).await?),
             None => None,
         }
     })
@@ -49,17 +54,18 @@ fn list(tail: &[u8]) -> Option<(u32, u32, usize)> {
     (at != u32::MAX && len != u32::MAX && len > 0).then_some((at, len, end))
 }
 
-fn first(mut list: &[u8]) -> Option<String> {
+fn names(mut list: &[u8]) -> Option<Vec<(String, u64)>> {
+    let mut out = vec![];
     while list.starts_with(b"PK\x01\x02") {
         let size = |at| number(list, at, 2).map(|n| n as usize);
         let (name, extra, comment) = (size(28)?, size(30)?, size(32)?);
         let text = String::from_utf8_lossy(list.get(46..46 + name)?).into_owned();
-        if policy::is_program(&text) {
-            return Some(text);
+        if !text.ends_with('/') {
+            out.push((text, number(list, 24, 4)? as u64));
         }
         list = list.get(46 + name + extra + comment..)?;
     }
-    None
+    Some(out)
 }
 
 #[cfg(test)]
@@ -75,11 +81,12 @@ mod tests {
             let b = std::fs::read(&p).unwrap();
             let (at, len, end) = list(&b).unwrap();
             assert_eq!(at as usize + len as usize, end);
-            first(&b[at as usize..end])
+            names(&b[at as usize..end]).unwrap().into_iter().map(|(f, _)| f).find(|f| policy::is_program(f))
         };
         assert_eq!(look(&[("plugins/a.asi", b"MZ"), ("tool/Setup.EXE", b"MZ"), ("b.txt", b"")]).as_deref(), Some("tool/Setup.EXE"));
         assert_eq!(look(&[("plugins/a.asi", b"MZ"), ("exe.txt", b"PK")]), None);
-        assert!(list(b"no archive").is_none() && first(b"PK\x01\x02short").is_none());
+        assert!(list(b"no archive").is_none() && names(b"PK\x01\x02short").is_none());
+        assert_eq!(names(b"PK\x05\x06"), Some(vec![]));
     }
 
     #[tokio::test]

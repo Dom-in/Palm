@@ -1,0 +1,725 @@
+//! Community modpacks: lists of mods that users publish for each other on Palm's modpack server (`modpacks/` in
+//! the repository). A pack names mods and never carries files. What it says about a mod is its publisher's word,
+//! so Palm finds, downloads and checks each mod by itself, and looks for programs before anything is installed.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::LazyLock,
+    time::Duration,
+};
+
+use anyhow::{Context, Result, bail, ensure};
+use regex::Regex;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use tauri::State as Tauri;
+
+use crate::{
+    app::{self, App, Res, say, text},
+    foundation, fsx,
+    library::Record,
+    peek, plan, policy,
+    runner::{self, Runner},
+    signin::{Auth, Vault},
+    sources::forge,
+};
+
+/// An address is no secret, and no key belongs here.
+const SERVER: &str = "https://palm-modpacks.palm-mods.workers.dev";
+const SILENT: &str = "The modpack server is not answering right now. Try again later.";
+const HERE: &str = "modpacks.json";
+
+/// PALM_MODPACKS_URL points a debug build at a server on this PC.
+fn server() -> String {
+    let test = if cfg!(debug_assertions) { std::env::var("PALM_MODPACKS_URL").ok() } else { None };
+    test.unwrap_or_else(|| SERVER.into())
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct For {
+    /// "specific", "custom" or "universal".
+    kind: String,
+    name: String,
+    /// Where to get a custom runner.
+    link: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Program {
+    file: String,
+    /// Why the pack's creator says it is there.
+    why: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PackMod {
+    uid: String,
+    name: String,
+    /// `None`: the newest.
+    version: Option<String>,
+    programs: Vec<Program>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Pack {
+    id: String,
+    name: String,
+    about: String,
+    creator: String,
+    runner: For,
+    intensity: String,
+    version: u32,
+    created: String,
+    updated: String,
+    count: u32,
+    programs: u32,
+    faces: Vec<String>,
+    /// Only on a pack's own page.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    mods: Vec<PackMod>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    history: Vec<Release>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Release {
+    version: u32,
+    at: String,
+    note: String,
+    changes: Changes,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Changes {
+    added: Vec<String>,
+    removed: Vec<String>,
+    changed: Vec<Changed>,
+    info: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Changed {
+    name: String,
+    from: Option<String>,
+    to: Option<String>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Page {
+    packs: Vec<Pack>,
+    more: bool,
+    total: u32,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mine {
+    /// Empty until something was published.
+    name: String,
+    packs: Vec<Pack>,
+}
+
+/// What a creator fills in.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Draft {
+    name: String,
+    about: String,
+    runner: For,
+    intensity: String,
+    mods: Vec<PackMod>,
+}
+
+/// A pack installed on this PC.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Here {
+    id: String,
+    name: String,
+    version: u32,
+    runner_dir: PathBuf,
+    at: String,
+    /// Mods that came with the pack. The user had the others before.
+    added: Vec<String>,
+    /// Mods of the pack that were left out or failed.
+    missing: Vec<String>,
+}
+
+// ---- Asking the server
+
+async fn ask<T: DeserializeOwned>(s: &App, method: reqwest::Method, path: &str, key: Option<&str>, body: Option<Value>) -> Result<T> {
+    let mut r = s.net.client.request(method, format!("{}/v1/{path}", server())).timeout(Duration::from_secs(20));
+    if let Some(k) = key {
+        r = r.bearer_auth(k);
+    }
+    if let Some(b) = &body {
+        r = r.json(b);
+    }
+    let r = r.send().await.ok().context("The modpack server could not be reached. Check your connection.")?;
+    let code = r.status();
+    let got: Value = r.json().await.ok().context(SILENT)?;
+    if !code.is_success() {
+        bail!("{}", got["error"].as_str().filter(|_| !code.is_server_error()).unwrap_or(SILENT));
+    }
+    serde_json::from_value(got).ok().context(SILENT)
+}
+
+/// It is part of an address.
+fn id_ok(id: &str) -> Result<()> {
+    ensure!(id.len() == 10 && id.starts_with("M-") && id[2..].bytes().all(|b| b.is_ascii_alphanumeric()), "This is no modpack");
+    Ok(())
+}
+
+async fn fetch(s: &App, id: &str) -> Result<Pack> {
+    id_ok(id)?;
+    ask(s, reqwest::Method::GET, &format!("packs/{id}"), None, None).await
+}
+
+// ---- The creator's key. Whoever has it owns the packs, so it stays in the Credential Manager.
+
+const TARGET: &str = if cfg!(test) { "Palm-test/modpacks" } else if cfg!(debug_assertions) { "Palm-debug/modpacks" } else { "Palm/modpacks" };
+/// The name until the server took it.
+const NAMELESS: &str = "?";
+
+fn vault(s: &App) -> Vault {
+    Vault::named(TARGET, &s.data)
+}
+
+#[cfg(windows)]
+fn new_key() -> Result<String> {
+    use windows_sys::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
+    let mut b = [0u8; 32];
+    // SAFETY: the buffer is as long as said.
+    let done = unsafe { BCryptGenRandom(std::ptr::null_mut(), b.as_mut_ptr(), b.len() as u32, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
+    ensure!(done == 0, "Windows could not make a key");
+    Ok(hex::encode(b))
+}
+
+fn key_ok(k: &str) -> bool {
+    k.len() == 64 && k.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// The creator name on this PC, once the server took it.
+fn creator(s: &App) -> Option<String> {
+    vault(s).read().map(|a| a.login).filter(|n| n != NAMELESS)
+}
+
+// ---- Does it fit, and what would installing do
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Fit {
+    /// "fits", "none" (no runner), "other" (made for another runner), "needsCustom" (the runner in use is not the custom
+    /// one), "custom" and "unknown": Palm cannot tell, so the user confirms.
+    state: &'static str,
+    /// The runner in use.
+    runner: String,
+    /// The right runner, when it is set up in Palm too.
+    switch_to: Option<PathBuf>,
+}
+
+const KNOWN: [&str; 4] = ["Vodka", "Shadder", runner::LMB, runner::SUSPECT];
+
+fn fit(want: &For, using: Option<(&str, bool)>, others: &[PathBuf]) -> Fit {
+    let Some((name, custom)) = using else { return Fit { state: "none", runner: String::new(), switch_to: None } };
+    let known = !custom && KNOWN.contains(&name);
+    let state = match want.kind.as_str() {
+        "universal" if known => "fits",
+        "universal" => "unknown",
+        "custom" if known => "needsCustom",
+        "custom" => "custom",
+        _ if known && name == want.name => "fits",
+        _ => "other",
+    };
+    let switch_to = (state == "other").then(|| others.iter().find(|e| runner::kind(e) == Some(want.name.as_str())).cloned()).flatten();
+    Fit { state, runner: name.into(), switch_to }
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Step {
+    uid: String,
+    /// "install", "update", or why it stays as it is: "have", "newer", "kept", "gone".
+    act: &'static str,
+    /// The version that is there.
+    have: Option<String>,
+}
+
+/// A repository Palm can find without a mod list.
+fn repository(uid: &str) -> Option<String> {
+    uid.strip_prefix("github:").map(|r| format!("https://github.com/{r}"))
+}
+
+fn step(s: &App, m: &PackMod, r: Option<&Runner>, here: &[&Record]) -> Step {
+    let make = |act, have| Step { uid: m.uid.clone(), act, have };
+    if let Some(rec) = here.iter().find(|x| x.info.uid == m.uid) {
+        let act = match (&m.version, &rec.version) {
+            (Some(want), Some(have)) if app::is_newer(want, have) => if rec.keep { "kept" } else { "update" },
+            (Some(want), Some(have)) if app::is_newer(have, want) => "newer",
+            _ => "have",
+        };
+        return make(act, rec.version.clone());
+    }
+    // A loader that was put there by hand has no record.
+    if r.is_some_and(|r| m.uid == foundation::VISE && r.vise.is_some() || m.uid == foundation::VICEHOOK && r.vicehook_native) {
+        return make("have", None);
+    }
+    let listed = match s.find(&m.uid) {
+        Ok(info) => !policy::unlisted(&info),
+        Err(_) => repository(&m.uid).is_some(),
+    };
+    make(if listed { "install" } else { "gone" }, None)
+}
+
+#[derive(Serialize)]
+pub struct Leaving {
+    /// The installed mod, to uninstall it.
+    id: String,
+    name: String,
+}
+
+#[derive(Serialize)]
+pub struct Opened {
+    pack: Pack,
+    mine: bool,
+    fit: Fit,
+    steps: Vec<Step>,
+    here: Option<Here>,
+    /// Mods an earlier version of the pack brought that are no longer in it.
+    leaving: Vec<Leaving>,
+}
+
+fn all_here(s: &App) -> Vec<Here> {
+    fsx::read_json(&s.data.join(HERE)).unwrap_or_default()
+}
+
+fn look(s: &App, pack: Pack) -> Result<Opened> {
+    let r = s.runner()?;
+    let records = s.library.load()?;
+    let mine: Vec<&Record> = records.iter().filter(|x| r.as_ref().is_some_and(|r| runner::same_path(&x.runner_dir, &r.dir))).collect();
+    let here = all_here(s).into_iter().find(|h| h.id == pack.id && r.as_ref().is_some_and(|r| runner::same_path(&h.runner_dir, &r.dir)));
+    let steps = pack.mods.iter().map(|m| step(s, m, r.as_ref(), &mine)).collect();
+    let left = |uid: &String| !pack.mods.iter().any(|m| m.uid == *uid);
+    let leaving = here.iter().flat_map(|h| &h.added).filter(|u| left(u)).filter_map(|u| mine.iter().find(|x| x.info.uid == *u)).map(|x| Leaving { id: x.id.clone(), name: x.info.name.clone() }).collect();
+    let others: Vec<PathBuf> = s.settings().targets.into_iter().map(|t| t.exe).filter(|e| e.is_file()).collect();
+    Ok(Opened { mine: creator(s).is_some_and(|n| n == pack.creator), fit: fit(&pack.runner, r.as_ref().map(|r| (r.name.as_str(), r.custom)), &others), steps, here, leaving, pack })
+}
+
+// ---- The program filter
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Found {
+    file: String,
+    size: u64,
+    /// What its name suggests: "setup", "runtime", "updater", "converter", "settings", "launcher" or "unknown".
+    kind: &'static str,
+    /// "alone": the mod is a program. "inside": among the mod's files. "beside": apart from them.
+    place: &'static str,
+    /// The mod author's own words about it.
+    said: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Odd {
+    file: String,
+    why: &'static str,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct Scan {
+    /// "clean", "programs", "later" (it can only be looked into once downloaded), "gone" or "failed".
+    state: &'static str,
+    why: Option<String>,
+    /// The release this is about, by its own tag.
+    version: Option<String>,
+    size: u64,
+    sha256: Option<String>,
+    programs: Vec<Found>,
+    odd: Vec<Odd>,
+    /// The user already allowed this mod's programs.
+    allowed: bool,
+}
+
+fn base(f: &str) -> &str {
+    f.rsplit(['/', '\\']).next().unwrap_or(f)
+}
+
+fn kind(file: &str) -> &'static str {
+    let n = base(file).to_ascii_lowercase();
+    let has = |w: &[&str]| w.iter().any(|x| n.contains(x));
+    if has(&["redist", "dotnet", "directx", "dxsetup", "webview2"]) {
+        "runtime"
+    } else if has(&["setup", "install", "unins"]) {
+        "setup"
+    } else if has(&["updat"]) {
+        "updater"
+    } else if has(&["conver", "import", "export", "pack", "extract", "ffmpeg", "encode", "decode"]) {
+        "converter"
+    } else if has(&["config", "setting", "editor", "customi"]) {
+        "settings"
+    } else if has(&["launch", "start", "inject"]) {
+        "launcher"
+    } else {
+        "unknown"
+    }
+}
+
+/// Files that are unexpected in a mod. By name only: nothing is downloaded yet.
+fn odd(file: &str) -> Option<&'static str> {
+    static DISGUISED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\.(?:txt|pdf|docx?|xlsx?|png|jpe?g|gif|mp[34]|zip|rar|asi|dll|ini|json|luau?)[\s_]*\.(?:exe|scr|com|pif|msi|bat|cmd|lnk)$|\s{3,}\.\w+$").unwrap());
+    let n = base(file).to_ascii_lowercase();
+    if DISGUISED.is_match(&n) || n.chars().any(|c| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')) {
+        return Some("Its name hides what kind of file it is. That is a common trick of harmful files.");
+    }
+    match n.rsplit_once('.').map(|(_, e)| e).unwrap_or_default() {
+        "bat" | "cmd" | "ps1" | "vbs" | "vbe" | "jse" | "wsf" | "hta" | "reg" | "lnk" | "jar" => Some("A script or shortcut Windows can run. Mods rarely need one. Do not open it."),
+        "sys" | "cpl" | "ocx" => Some("A part for Windows itself. A game mod has no need for it."),
+        "zip" | "rar" | "7z" | "iso" | "img" | "cab" => Some("A packed file inside the download. Palm cannot see into it."),
+        _ if plan::stand_in(&n) => Some("It takes the place of a Windows library. Palm leaves it out."),
+        _ => None,
+    }
+}
+
+fn place(file: &str, all: &[(String, u64)]) -> &'static str {
+    let mod_file = |f: &str| [".asi", ".luau", ".rpf", ".dll"].iter().any(|e| f.to_ascii_lowercase().ends_with(e));
+    if !all.iter().any(|(f, _)| mod_file(f)) {
+        "alone"
+    } else if file.to_ascii_lowercase().split(['/', '\\']).rev().skip(1).any(|d| ["mods", "plugins", "scripts"].contains(&d)) {
+        "inside"
+    } else {
+        "beside"
+    }
+}
+
+/// The first line of the author's description that names the program.
+fn said(readme: &str, file: &str) -> Option<String> {
+    static MARKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!?\[([^\]]*)\]\([^)]*\)|<[^>]*>|[*`#>|]+").unwrap());
+    let name = base(file).to_lowercase();
+    readme.lines().find(|l| l.to_lowercase().contains(&name)).map(|l| MARKS.replace_all(l, "$1").trim().trim_start_matches("- ").chars().take(260).collect::<String>()).filter(|t: &String| t.chars().count() > name.chars().count() + 8)
+}
+
+fn sorted(files: &[(String, u64)], readme: &str) -> (Vec<Found>, Vec<Odd>) {
+    let programs = files.iter().filter(|(f, _)| policy::is_program(f)).map(|(f, size)| Found { file: f.clone(), size: *size, kind: kind(f), place: place(f, files), said: said(readme, f) }).collect();
+    (programs, files.iter().filter_map(|(f, _)| odd(f).map(|why| Odd { file: f.clone(), why })).collect())
+}
+
+/// Look into the very file Palm would download for this mod, without downloading it.
+async fn scan(s: &App, uid: &str, version: Option<&str>) -> Result<Scan> {
+    static TURNS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+    let _turn = TURNS.acquire().await?;
+    let info = match s.find(uid) {
+        Ok(m) => m,
+        // Only on this one's list once it is installed.
+        Err(e) => forge::from_link(&s.net, &repository(uid).ok_or(e)?).await?,
+    };
+    ensure!(info.uid == uid, "This mod is now somewhere else. Palm does not follow it by itself.");
+    if policy::unlisted(&info) {
+        bail!("{}", policy::refused(&info).unwrap_or("Palm does not support this mod."));
+    }
+    let allowed = s.allows(uid);
+    let mut all = app::releases_of(s, info.clone(), false).await?;
+    forge::allow_programs(&mut all);
+    let same = |tag: &str, want: &str| tag == want || !app::is_newer(tag, want) && !app::is_newer(want, tag);
+    let empty = all.iter().all(|r| r.assets.is_empty());
+    if let Some(want) = version {
+        // The exact tag first: a test version can share its number with the release.
+        let exact = all.iter().any(|r| r.tag == want);
+        all.retain(|r| if exact { r.tag == want } else { same(&r.tag, want) });
+    }
+    let Some((r, a)) = forge::best(&all) else {
+        return Ok(if empty {
+            Scan { state: "later", version: version.map(Into::into).or(info.version.clone()), allowed, ..Default::default() }
+        } else {
+            Scan { state: "gone", version: version.map(Into::into), allowed, ..Default::default() }
+        });
+    };
+    let mut out = Scan { state: "clean", version: Some(r.tag.clone()), size: a.size, sha256: a.sha256.clone(), allowed, ..Default::default() };
+    let files = match a.name.to_ascii_lowercase().rsplit_once('.').map(|(_, e)| e.to_owned()).unwrap_or_default().as_str() {
+        "zip" => peek::files(&s.net, &a.url).await,
+        "rar" | "7z" => None,
+        _ => Some(vec![(a.name.clone(), a.size)]),
+    };
+    let Some(files) = files else {
+        out.state = "later";
+        return Ok(out);
+    };
+    let readme = if files.iter().any(|(f, _)| policy::is_program(f)) { app::readme_of(s, info.clone()).await.unwrap_or_default() } else { String::new() };
+    (out.programs, out.odd) = sorted(&files, &readme);
+    // Palm knows what VISE and ViceHook bring, and which of it to install.
+    if foundation::info(uid).is_some() {
+        out.programs.clear();
+        out.odd.clear();
+    }
+    if !out.programs.is_empty() {
+        out.state = "programs";
+    }
+    Ok(out)
+}
+
+// ---- Commands
+
+#[tauri::command]
+pub async fn packs_list(s: Tauri<'_, App>, q: String, runner: String, intensity: String, sort: String, page: u32) -> Res<Page> {
+    let mut u = reqwest::Url::parse("https://x/").map_err(|e| e.to_string())?;
+    u.query_pairs_mut().extend_pairs([("q", &*q), ("runner", &*runner), ("intensity", &*intensity), ("sort", &*sort), ("page", &*page.to_string())]);
+    ask(&s, reqwest::Method::GET, &format!("packs?{}", u.query().unwrap_or_default()), None, None).await.map_err(text)
+}
+
+#[tauri::command]
+pub async fn packs_mine(s: Tauri<'_, App>) -> Res<Mine> {
+    let v = vault(&s);
+    let Some(a) = v.read() else { return Ok(Mine::default()) };
+    let got: Mine = ask(&s, reqwest::Method::GET, "mine", Some(&a.token), None).await.map_err(text)?;
+    if !got.name.is_empty() && got.name != a.login {
+        v.write(&Auth { login: got.name.clone(), token: a.token }).map_err(text)?;
+    }
+    Ok(got)
+}
+
+#[tauri::command]
+pub async fn pack_open(s: Tauri<'_, App>, id: String) -> Res<Opened> {
+    let pack = fetch(&s, &id).await.map_err(text)?;
+    look(&s, pack).map_err(text)
+}
+
+#[tauri::command]
+pub async fn pack_scan(s: Tauri<'_, App>, uid: String, version: Option<String>) -> Res<Scan> {
+    Ok(scan(&s, &uid, version.as_deref()).await.unwrap_or_else(|e| Scan { state: "failed", why: Some(text(e)), version, ..Default::default() }))
+}
+
+/// A new pack, or with `id` a new version of the creator's own. `base`: the version the changes were made to.
+#[tauri::command]
+pub async fn pack_publish(s: Tauri<'_, App>, mut draft: Draft, name: String, id: Option<String>, base: Option<u32>, note: String) -> Res<Pack> {
+    publish(&s, &mut draft, name, id, base, note).await.map_err(text)
+}
+
+async fn publish(s: &App, draft: &mut Draft, name: String, id: Option<String>, base: Option<u32>, note: String) -> Result<Pack> {
+    for m in &mut draft.mods {
+        // Mods of an earlier version may have left this PC's list since. They stay as they were published.
+        let Ok(info) = s.find(&m.uid) else { continue };
+        ensure!(info.source != "file", "{} came from a file on your PC. Others could not get it.", info.name);
+        if policy::unlisted(&info) {
+            bail!("{}: {}", info.name, policy::refused(&info).unwrap_or("Palm does not support this mod."));
+        }
+        m.name = info.name;
+    }
+    let v = vault(s);
+    let auth = match v.read() {
+        Some(a) => a,
+        None => {
+            ensure!(id.is_none(), "The creator key is missing");
+            // Kept before it is sent: when the answer gets lost, the pack is still the user's.
+            let a = Auth { login: NAMELESS.into(), token: new_key()? };
+            v.write(&a)?;
+            a
+        }
+    };
+    let pack: Pack = match &id {
+        Some(id) => {
+            id_ok(id)?;
+            ask(s, reqwest::Method::PUT, &format!("packs/{id}"), Some(&auth.token), Some(json!({"base": base, "note": note, "pack": draft}))).await?
+        }
+        None => ask(s, reqwest::Method::POST, "packs", Some(&auth.token), Some(json!({"creator": name, "pack": draft}))).await?,
+    };
+    if auth.login != pack.creator {
+        v.write(&Auth { login: pack.creator.clone(), token: auth.token })?;
+    }
+    say(&s.data, &format!("Published modpack {} version {}", pack.id, pack.version));
+    Ok(pack)
+}
+
+#[tauri::command]
+pub async fn pack_delete(s: Tauri<'_, App>, id: String) -> Res<()> {
+    id_ok(&id).map_err(text)?;
+    let a = vault(&s).read().ok_or("The creator key is missing")?;
+    ask::<Value>(&s, reqwest::Method::DELETE, &format!("packs/{id}"), Some(&a.token), None).await.map_err(text)?;
+    say(&s.data, &format!("Took modpack {id} down"));
+    Ok(())
+}
+
+/// The creator's key, to keep a copy or take it to another PC. With `set`, use that one here.
+#[tauri::command]
+pub async fn pack_key(s: Tauri<'_, App>, set: Option<String>) -> Res<String> {
+    let v = vault(&s);
+    let Some(k) = set.map(|k| k.trim().to_ascii_lowercase()) else {
+        return Ok(v.read().ok_or("The creator key is missing")?.token);
+    };
+    if !key_ok(&k) {
+        return Err("This is no creator key. It has 64 letters and digits.".into());
+    }
+    let got: Mine = ask(&s, reqwest::Method::GET, "mine", Some(&k), None).await.map_err(text)?;
+    if got.name.is_empty() {
+        return Err("No creator belongs to this key.".into());
+    }
+    v.write(&Auth { login: got.name.clone(), token: k }).map_err(text)?;
+    Ok(got.name)
+}
+
+#[derive(Serialize)]
+pub struct Followed {
+    #[serde(flatten)]
+    here: Here,
+    /// The newest version. `None`: not known right now.
+    latest: Option<u32>,
+    /// Its creator took it down.
+    gone: bool,
+}
+
+/// The packs installed for the runner in use, each with its newest version.
+#[tauri::command]
+pub async fn packs_here(s: Tauri<'_, App>) -> Res<Vec<Followed>> {
+    let Some(r) = s.runner().map_err(text)? else { return Ok(vec![]) };
+    let own: Vec<Here> = all_here(&s).into_iter().filter(|h| runner::same_path(&h.runner_dir, &r.dir)).collect();
+    let news = futures_util::future::join_all(own.iter().map(|h| fetch(&s, &h.id))).await;
+    Ok(own.into_iter().zip(news).map(|(here, got)| Followed { here, latest: got.as_ref().ok().map(|p| p.version), gone: got.is_err_and(|e| e.to_string() == GONE) }).collect())
+}
+
+/// The server's words, as in `modpacks/worker.js`.
+const GONE: &str = "This modpack is no longer there";
+
+/// Remember what an install of a pack did.
+#[tauri::command(async)]
+pub fn pack_done(s: Tauri<App>, id: String, name: String, version: u32, added: Vec<String>, missing: Vec<String>) -> Res<()> {
+    let r = s.runner().map_err(text)?.ok_or("Set up a runner first")?;
+    note(&s.data, Here { id, name, version, runner_dir: r.dir, at: chrono::Utc::now().to_rfc3339(), added, missing }).map_err(text)
+}
+
+fn note(data: &Path, mut new: Here) -> Result<()> {
+    let mut all: Vec<Here> = fsx::read_json(&data.join(HERE)).unwrap_or_default();
+    if let Some(i) = all.iter().position(|h| h.id == new.id && runner::same_path(&h.runner_dir, &new.runner_dir)) {
+        for u in all.remove(i).added {
+            if !new.added.contains(&u) {
+                new.added.push(u);
+            }
+        }
+    }
+    all.insert(0, new);
+    fsx::write_json(&data.join(HERE), &all)
+}
+
+/// Stop following a pack. Its mods stay.
+#[tauri::command(async)]
+pub fn pack_forget(s: Tauri<App>, id: String) -> Res<()> {
+    let Some(r) = s.runner().map_err(text)? else { return Ok(()) };
+    let mut all = all_here(&s);
+    all.retain(|h| h.id != id || !runner::same_path(&h.runner_dir, &r.dir));
+    fsx::write_json(&s.data.join(HERE), &all).map_err(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_runner_mismatch_never_passes() {
+        let want = |kind: &str, name: &str| For { kind: kind.into(), name: name.into(), link: String::new() };
+        let state = |w: &For, using| fit(w, using, &[]).state;
+        let (lmb, own, any) = (want("specific", "LMB"), want("custom", "Mine"), want("universal", ""));
+        assert_eq!(state(&lmb, Some(("LMB", false))), "fits");
+        assert_eq!(state(&lmb, Some(("Shadder", false))), "other");
+        assert_eq!(state(&lmb, Some((runner::CUSTOM, true))), "other");
+        assert_eq!(state(&own, Some(("LMB", false))), "needsCustom");
+        assert_eq!(state(&own, Some((runner::CUSTOM, true))), "custom");
+        assert_eq!(state(&own, Some(("other-runner", false))), "custom");
+        assert_eq!(state(&any, Some(("Vodka", false))), "fits");
+        assert_eq!(state(&any, Some((runner::CUSTOM, true))), "unknown");
+        // Whatever else the server may say, it is no match.
+        assert_eq!(state(&want("", ""), Some(("LMB", false))), "other");
+        for w in [&lmb, &own, &any] {
+            assert_eq!(state(w, None), "none");
+        }
+        let vodka = PathBuf::from(r"C:\V\vodka.exe");
+        assert_eq!(fit(&want("specific", "Vodka"), Some(("LMB", false)), &[vodka.clone()]).switch_to, Some(vodka.clone()));
+        assert_eq!(fit(&want("specific", "Shadder"), Some(("LMB", false)), &[vodka]).switch_to, None);
+    }
+
+    #[test]
+    fn programs_and_odd_files_are_named_and_placed() {
+        let files: Vec<(String, u64)> = ["plugins/shop.asi", "plugins/shop/TexConvert.exe", "tools/Setup.EXE", "docs/run.bat", "Readme.txt.exe", "dinput8.dll", "extra/more.zip", "readme.txt"].iter().map(|f| ((*f).into(), 9)).collect();
+        let readme = "# Shop\n- `TexConvert.exe` turns your [pictures](https://x.org) into game textures.\nSetup.exe\n";
+        let (programs, odd) = sorted(&files, readme);
+        let short: Vec<_> = programs.iter().map(|p| (p.file.as_str(), p.kind, p.place, p.said.as_deref())).collect();
+        assert_eq!(short, [
+            ("plugins/shop/TexConvert.exe", "converter", "inside", Some("TexConvert.exe turns your pictures into game textures.")),
+            ("tools/Setup.EXE", "setup", "beside", None),
+            ("Readme.txt.exe", "unknown", "beside", None),
+        ]);
+        assert_eq!(odd.iter().map(|o| o.file.as_str()).collect::<Vec<_>>(), ["docs/run.bat", "Readme.txt.exe", "dinput8.dll", "extra/more.zip"]);
+        assert_eq!(sorted(&[("Tool.exe".into(), 1)], "").0[0].place, "alone");
+        assert!(sorted(&[("mods/a.asi".into(), 1), ("mods/a.ini".into(), 1)], "").1.is_empty());
+    }
+
+    #[test]
+    fn what_a_pack_brought_is_remembered_through_its_updates() {
+        let t = tempfile::tempdir().unwrap();
+        let here = |version, dir: &str, added: &[&str]| Here { id: "M-22222222".into(), version, runner_dir: dir.into(), added: added.iter().map(|s| s.to_string()).collect(), ..Default::default() };
+        note(t.path(), here(1, r"C:\A", &["x"])).unwrap();
+        note(t.path(), here(1, r"C:\B", &["z"])).unwrap();
+        note(t.path(), here(2, r"c:\a", &["y"])).unwrap();
+        let all: Vec<Here> = fsx::read_json(&t.path().join(HERE)).unwrap();
+        assert_eq!(all.iter().map(|h| (h.version, h.added.join(","))).collect::<Vec<_>>(), [(2, "y,x".into()), (1, "z".into())]);
+    }
+
+    #[test]
+    fn only_a_packs_id_becomes_part_of_an_address() {
+        assert!(id_ok("M-2ABCDEFG").is_ok());
+        for bad in ["", "M-", "../v1/mine", "M-2ABC/EFG", "M-2ABCDEFGH", "M-üüüü"] {
+            assert!(id_ok(bad).is_err(), "{bad}");
+        }
+        let k = new_key().unwrap();
+        assert!(key_ok(&k) && k != new_key().unwrap() && !key_ok("x"));
+    }
+
+    /// `node modpacks/local.mjs`, then with PALM_MODPACKS_URL=http://127.0.0.1:8788:
+    #[tokio::test]
+    #[ignore = "needs the local modpack server and GitHub"]
+    async fn a_pack_travels_to_the_server_and_back() {
+        assert!(server().starts_with("http://127.0.0.1:"), "never against the real server");
+        let t = tempfile::tempdir().unwrap();
+        let s = App::open(t.path().into(), true, &|| Box::new(|_| {})).unwrap();
+        struct Gone(Vault);
+        impl Drop for Gone {
+            fn drop(&mut self) {
+                let _ = self.0.delete();
+            }
+        }
+        let _gone = Gone(vault(&s));
+        let vise = scan(&s, foundation::VISE, None).await.unwrap();
+        assert!(vise.version.is_some() && vise.state == "clean" && vise.odd.is_empty());
+        let gone = scan(&s, foundation::VISE, Some("v0.0.0-never")).await.unwrap();
+        assert_eq!(gone.state, "gone");
+
+        let mut draft = Draft {
+            name: "Round trip".into(),
+            about: "Made by a test of Palm.".into(),
+            runner: For { kind: "custom".into(), name: "Mine".into(), link: "http://not-secure.example".into() },
+            intensity: "light".into(),
+            mods: vec![PackMod { uid: foundation::VISE.into(), name: "x".into(), version: vise.version.clone(), programs: vec![] }],
+        };
+        // A name stays taken, so each run needs its own.
+        let me = format!("T{}", &new_key().unwrap()[..12]);
+        let send = async |d: &mut Draft, id: Option<String>, base| publish(&s, d, me.clone(), id, base, "More".into()).await.map_err(text);
+        assert_eq!(send(&mut draft, None, None).await.unwrap_err(), "A custom runner needs a link that starts with https://");
+        draft.runner.link = "https://example.com/runner".into();
+        let one = send(&mut draft, None, None).await.unwrap();
+        assert_eq!((one.version, creator(&s).as_deref()), (1, Some(me.as_str())));
+        draft.intensity = "heavy".into();
+        assert_eq!(send(&mut draft, Some(one.id.clone()), Some(1)).await.unwrap().version, 2);
+        // Made from a version that is no longer the newest.
+        draft.intensity = "light".into();
+        assert!(send(&mut draft, Some(one.id.clone()), Some(1)).await.unwrap_err().contains("changed from another place"));
+
+        let o = look(&s, fetch(&s, &one.id).await.unwrap()).unwrap();
+        assert_eq!((o.mine, o.fit.state, o.pack.version, o.pack.history.len(), o.steps[0].act), (true, "none", 2, 2, "install"));
+        assert_eq!(o.pack.history[0].changes.info, ["intensity"]);
+        let key = vault(&s).read().unwrap().token;
+        ask::<Value>(&s, reqwest::Method::DELETE, &format!("packs/{}", one.id), Some(&key), None).await.unwrap();
+        assert_eq!(fetch(&s, &one.id).await.unwrap_err().to_string(), GONE);
+    }
+}

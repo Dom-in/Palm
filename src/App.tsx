@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ArrowUpCircle, Check, CircleHelp, Compass, Cpu, Download, House, Inbox as Tray, Keyboard, Lightbulb, ScrollText, Layers, Minus, Play, Search, Settings as Gear, Square, TriangleAlert, X } from "lucide-react";
+import { ArrowUpCircle, Boxes, Check, CircleHelp, Compass, Cpu, Download, House, Inbox as Tray, Keyboard, Lightbulb, ScrollText, Layers, Minus, Play, Search, Settings as Gear, Square, TriangleAlert, X } from "lucide-react";
 import { api, MOD_FILES, pickLauncher, unread, versionText, type Boot, type Catalogue, type Chat, type Draft, type Installed, type Item, type Mail, type Updates, type Word, VICEHOOK, VISE } from "./api";
 import { again, useInstaller, type Failed } from "./install";
+import { usePacks } from "./packs";
 import { en, resolve, setLang, t, tn, tr } from "./i18n";
 import { loadModTexts } from "./modtext";
 import { play, press, setSounds } from "./sound";
@@ -14,6 +15,7 @@ import { Home } from "./pages/Home";
 import { Discover } from "./pages/Discover";
 import { Details } from "./pages/Details";
 import { Library } from "./pages/Library";
+import { Modpacks } from "./pages/Modpacks";
 import { Downloads } from "./pages/Downloads";
 import { SettingsPage } from "./pages/Settings";
 import { Setup } from "./pages/Setup";
@@ -48,14 +50,18 @@ type Action = { label: string; run: () => void };
 const NAV: [Page, string, typeof House][] = [
   ["home", en("Home"), House],
   ["discover", en("Discover"), Compass],
+  ["modpacks", en("Modpacks"), Boxes],
   ["downloads", en("Downloads"), Download],
   ["runners", en("Runners"), Cpu],
   ["settings", en("Settings"), Gear],
 ];
+/** What Ctrl and a number open. Modpacks came later and took no number, so the others keep theirs. */
+const NUMBERED = NAV.filter(([id]) => id !== "modpacks");
 /** The icon rail: Settings sits at the bottom instead. */
 const RAIL: [Page, string, typeof House][] = [
   ["home", en("Home"), House],
   ["discover", en("Discover"), Compass],
+  ["modpacks", en("Modpacks"), Boxes],
   ["installed", en("Your mods"), Layers],
   ["downloads", en("Downloads"), Download],
   ["runners", en("Runners"), Cpu],
@@ -231,6 +237,7 @@ export function App() {
   );
   const { jobs, ask, install, onDownloads } = useInstaller(installedNow, fail, useCallback(() => wantLoaders.current, []), useCallback((uid: string) => doubted.current(uid), []), kept, reload);
   const doubted = useRef<(uid: string) => Word | null>(() => null);
+  const packs = usePacks(install, toast, reload, boot?.runner?.dir, (uid) => !!catalogueRef.current?.mods.some((m) => m.uid === uid));
   inUse.runner = boot?.runner?.name ?? "";
   inUse.vodka = !!boot?.targets.some((x) => x.name.startsWith("Vodka"));
   // Asked before an install. Loaders are left out: Palm checks itself whether they fit the runner. So is a mod that is
@@ -420,6 +427,7 @@ export function App() {
         report: (start) => setReporting(start ?? {}),
         suggest: () => setSuggesting(true),
         install: (t) => void install(t),
+        packs,
         putBack: (list) =>
           void (async () => {
             // The loaders first: the others are checked against them.
@@ -475,7 +483,7 @@ export function App() {
         },
         starting,
       },
-    [views, playGame, starting, boot, catalogue, loading, refreshCatalogue, installed, live, reload, tick, items, page, mod, trail, jobs, install, toast, attempt],
+    [views, playGame, starting, boot, catalogue, loading, refreshCatalogue, installed, live, reload, tick, items, page, mod, trail, jobs, install, packs.run, packs.start, toast, attempt],
   );
   if (store) goTo.current = store.go;
 
@@ -486,6 +494,7 @@ export function App() {
     if (open) return void open.dispatchEvent(new Event("cancel", { cancelable: true }));
     if (!boot?.settings.onboarded) return;
     if (trail.length) return setTrail(trail.slice(0, -1));
+    if (page === "modpacks" && views.modpacks?.includes(":")) return setViews((all) => ({ ...all, modpacks: "explore" }));
     const to = past.current.pop();
     if (!to) return;
     scrolled.current = to.scrolled;
@@ -509,7 +518,7 @@ export function App() {
       }
       if (!e.ctrlKey || e.altKey || e.shiftKey) return;
       const k = e.key.toLowerCase();
-      const to = k === "i" ? (["installed"] as const) : NAV[Number(k) - 1];
+      const to = k === "i" ? (["installed"] as const) : NUMBERED[Number(k) - 1];
       if (k !== "k" && k !== "f" && !to) return;
       e.preventDefault();
       if (!ready()) return;
@@ -638,7 +647,7 @@ export function App() {
               {RAIL.map(([id, name, Icon]) => {
                 const n = count[id];
                 return (
-                  <button key={id} type="button" aria-label={t(name)} title={n ? `${t(name)}: ${waits(id, n)}` : t(name)} aria-current={page === id && !mod ? "page" : undefined} onClick={() => {
+                  <button key={id} type="button" data-tour={id === "modpacks" ? "tab" : undefined} aria-label={t(name)} title={n ? `${t(name)}: ${waits(id, n)}` : t(name)} aria-current={page === id && !mod ? "page" : undefined} onClick={() => {
                       if (page !== id || mod) play("nav");
                       store.go(id);
                     }}>
@@ -714,7 +723,7 @@ export function App() {
               </div>
             </div>
             {NAV.map(([id, name, Icon]) => (
-              <button key={id} type="button" aria-current={page === id ? "page" : undefined} onClick={() => {
+              <button key={id} type="button" data-tour={id === "modpacks" ? "tab" : undefined} aria-current={page === id ? "page" : undefined} onClick={() => {
                   if (page !== id || mod) play("nav");
                   store.go(id);
                 }}>
@@ -800,6 +809,8 @@ export function App() {
               <Home />
             ) : page === "discover" ? (
               <Discover />
+            ) : page === "modpacks" ? (
+              <Modpacks />
             ) : page === "installed" ? (
               <Library />
             ) : page === "downloads" ? (

@@ -116,6 +116,11 @@ const SIDE_DIRS: &[&str] = &[
     "installer", "__macosx", ".git",
 ];
 
+/// A file named like a system library, in lower case.
+pub fn stand_in(name: &str) -> bool {
+    PROXIES.contains(&name) || name.ends_with("_proxy.dll")
+}
+
 fn ext(p: &str) -> String {
     p.rsplit('/').next().unwrap_or(p).rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default()
 }
@@ -424,7 +429,7 @@ fn refuse(f: &str, plan: &mut Plan) -> bool {
         plan.needs.vise = true;
         return true;
     }
-    if PROXIES.contains(&base(f).as_str()) || base(f).ends_with("_proxy.dll") {
+    if stand_in(&base(f)) {
         plan.skipped.push((f.into(), "Stand-in system library. It would replace the loader your runner uses.".into()));
         return true;
     }

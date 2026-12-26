@@ -15,6 +15,7 @@ pub mod keylist;
 pub mod keys;
 pub mod known;
 pub mod library;
+pub mod modpacks;
 pub mod net;
 pub mod pe;
 pub mod peek;
