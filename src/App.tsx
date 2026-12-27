@@ -7,6 +7,7 @@ import { again, useInstaller, type Failed } from "./install";
 import { usePacks } from "./packs";
 import { en, resolve, setLang, t, tn, tr } from "./i18n";
 import { loadModTexts } from "./modtext";
+import { stayCounted } from "./open";
 import { play, press, setSounds } from "./sound";
 import { Splash, type Stage } from "./Splash";
 import { Button, Ctx, inUse, playLabel, shownList, type Page, type Store } from "./ui";
@@ -204,13 +205,7 @@ export function App() {
     // Without an answer the mods simply show no stars.
     void api.stars().then(setStars, () => {});
   }, []);
-  useEffect(() => {
-    // Without an answer no number is shown, rather than an old one.
-    const sign = () => void api.active().then(setOpen, () => setOpen(0));
-    sign();
-    const every = setInterval(sign, 600_000);
-    return () => clearInterval(every);
-  }, []);
+  useEffect(() => stayCounted(setOpen), []);
   const star = useCallback(
     async (target: string, on: boolean) => {
       await attempt(async () => {

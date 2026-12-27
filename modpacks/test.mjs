@@ -1,7 +1,7 @@
 // The modpack server from start to end. Run with `npm run test:modpacks`.
 import assert from "node:assert/strict";
 import { d1, serve } from "../reports/local.mjs";
-import worker from "./worker.js";
+import worker, { Open } from "./worker.js";
 
 const [ANN, BOB, DEV] = ["a".repeat(64), "b".repeat(64), "d".repeat(64)];
 const env = { DB: d1(":memory:", new URL("schema.sql", import.meta.url)), DEV_KEY: DEV, COUNTS_FOR: -1 };
@@ -98,16 +98,26 @@ try {
   assert.deepEqual((await call("stars"))[1], { stars: { "github:a/Mod.1": 2 } }, "mods only");
   await star(other.id, ANN);
 
-  // Open Palms: each counts once, until it has given no sign for a while.
-  const here = (key) => call("here", "PUT", undefined, key);
-  assert.deepEqual(await here(ANN), [200, { active: 1 }]);
-  assert.deepEqual(await here(ANN), [200, { active: 1 }], "twice is once");
-  assert.deepEqual(await here(BOB), [200, { active: 2 }]);
-  await env.DB.prepare("UPDATE here SET at = at - 780000 WHERE who = ?").bind(ANN).run();
-  assert.deepEqual(await here(BOB), [200, { active: 1 }], "closed");
-  assert.equal((await env.DB.prepare("SELECT COUNT(*) AS n FROM here").first()).n, 1);
-  assert.equal((await here())[0], 401);
-  assert.equal((await here("x"))[0], 401);
+  // Open Palms. The connections themselves need Cloudflare's runtime: modpacks/open.mjs tries them.
+  assert.equal((await call("open"))[0], 403, "not from Palm's window");
+  const sockets = [];
+  const room = new Open({ getWebSockets: (tag) => sockets.filter((w) => !tag || w.tag === tag) });
+  const palm = (tag, ago = 60_000) => {
+    const w = { tag, at: Date.now() - ago, readyState: 1, said: [], send: (x) => w.said.push(x), close: () => (w.readyState = 2), serializeAttachment: (x) => (w.at = x), deserializeAttachment: () => w.at };
+    sockets.push(w);
+    return w;
+  };
+  const [one, two, asleep] = [palm("a"), palm("b"), palm("c", 151_000)];
+  room.webSocketMessage(one);
+  assert.deepEqual([one.said, asleep.readyState], [["2"], 2], "a silent one is not counted and gets closed");
+  room.webSocketClose(two);
+  one.at -= 60_000;
+  room.webSocketMessage(one);
+  assert.equal(one.said[1], "1", "gone at once");
+  room.webSocketMessage(one);
+  assert.equal(one.readyState, 2, "asks too often");
+  for (let i = 0; i < 10; i++) palm("d");
+  assert.equal((await room.fetch(new Request("https://x/", { headers: { "CF-Connecting-IP": "d" } }))).status, 429, "one address cannot fake a crowd");
 
   // Taken down by its creator, or by the developer together with the creator.
   assert.equal((await call(`packs/${other.id}`, "DELETE", undefined, BOB))[0], 200);

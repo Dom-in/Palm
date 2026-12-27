@@ -617,20 +617,6 @@ struct Count {
     stars: u32,
 }
 
-#[derive(Deserialize)]
-struct Active {
-    active: u32,
-}
-
-/// Tell the server that this Palm is open. Returns how many are. The number it goes by is new at every start and is
-/// never saved, so it says nothing about who this is.
-#[tauri::command]
-pub async fn active(s: Tauri<'_, App>) -> Res<u32> {
-    static WHO: LazyLock<Option<String>> = LazyLock::new(|| new_key().ok());
-    let got: Active = ask(&s, reqwest::Method::PUT, "here", WHO.as_deref(), None).await.map_err(text)?;
-    Ok(got.active)
-}
-
 /// What the user starred, at once, also without a connection.
 #[tauri::command(async)]
 pub fn stars_mine(s: Tauri<App>) -> Stars {

@@ -26,8 +26,17 @@ name = "STARS"
 namespace_id = "7303"
 simple = { limit = 30, period = 60 }
 
-# At most 5 signs a minute from one address that Palm is open.
+# At most 20 new connections a minute from one address, for the number of open Palms.
 [[ratelimits]]
-name = "HERE"
+name = "JOINS"
 namespace_id = "7304"
-simple = { limit = 5, period = 60 }
+simple = { limit = 20, period = 60 }
+
+# Holds one connection per open Palm.
+[[durable_objects.bindings]]
+name = "OPEN"
+class_name = "Open"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Open"]

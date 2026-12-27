@@ -11,9 +11,10 @@ Where the Modpacks page in Palm publishes to and reads from: a Cloudflare Worker
 - Every change is a new version of the same modpack. The server works out what changed and keeps all versions.
 - Modpacks and mods can be starred: one star per key, and the same key as for publishing, stored as another hash, so the
   table does not say which creator starred what. Nobody can star their own modpack.
-- While Palm is open, it says so every 10 minutes with a random number made at that start. The server counts those of the last
-  12 minutes and deletes older ones.
-- Limits: 10 changes and 30 stars a minute from one address, 200 new modpacks a day in all, 30 modpacks per creator, 100 mods per modpack.
+- The number beside Palm's name: every open Palm keeps one connection to a Durable Object, which counts them. It ends when Palm
+  closes or crashes, and after 2.5 minutes of silence when a PC sleeps or goes offline. At most 10 count from one address. The address is
+  kept with the connection and gone with it; nothing else about the user is sent.
+- Limits: 10 changes, 30 stars and 20 connections a minute from one address, 200 new modpacks a day in all, 30 modpacks per creator, 100 mods per modpack.
 - The Worker does not store who asked for what. The rate limit uses the address and does not keep it.
 
 ## Set it up once
@@ -31,6 +32,8 @@ You need a free Cloudflare account, the same one as for the report inbox. In thi
 6. If the address is not `https://palm-modpacks.palm-mods.workers.dev`, put it into `SERVER` in `src-tauri/src/modpacks.rs`.
 
 To check it: `<address>/v1/packs` answers `{"packs":[],"more":false,"total":0}`.
+
+`node modpacks/open.mjs` tries the count of open Palms against `npx wrangler dev`.
 
 After a change to `worker.js` only step 4 is needed; after one to `schema.sql`, step 3 first.
 

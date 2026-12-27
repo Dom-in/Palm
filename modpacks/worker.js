@@ -288,23 +288,65 @@ async function star(target, on, request, env) {
   return json(await env.DB.prepare("SELECT n AS stars FROM counts WHERE target = ?").bind(target).first());
 }
 
-/** Palm gives a sign every 10 minutes while it is open. */
-const HERE_FOR = 12 * 60_000;
-let open = { at: 0, n: 0 };
+/** Palm asks for the number every minute. Without a question for this long, its PC sleeps or lost its connection. */
+const SILENT = 150_000;
+/** Connections from one address that count: enough for a household, few enough that nobody fakes a crowd from one PC. */
+const TOGETHER = 10;
 
-/** This Palm is open. Answers how many are. */
-async function here(request, env) {
-  const who = bearer(request);
-  if (!/^[0-9a-f]{64}$/.test(who)) throw new Refused(401, "The number of this start is missing");
-  await slowly(request, env.HERE);
-  const now = Date.now();
-  // shortcut: a request and a write per open Palm every 10 minutes, good for about 600 open all day on the free plan. Give signs less often above that.
-  await env.DB.prepare("INSERT INTO here (who, at) VALUES (?, ?) ON CONFLICT (who) DO UPDATE SET at = excluded.at").bind(who, now).run();
-  if (now - open.at > (env.COUNTS_FOR ?? 60_000)) {
-    await env.DB.prepare("DELETE FROM here WHERE at < ?").bind(now - HERE_FOR).run();
-    open = { at: now, n: (await env.DB.prepare("SELECT COUNT(*) AS n FROM here").first()).n };
+/** The open Palms: one connection each, which ends by itself when Palm closes or crashes. */
+export class Open {
+  constructor(state) {
+    this.state = state;
+    this.last = { at: 0, n: 0 };
   }
-  return json({ active: Math.max(1, open.n) });
+
+  /** Those still there. Connections that went silent are closed. */
+  live(tag) {
+    return this.state.getWebSockets(tag).filter((ws) => {
+      if (ws.readyState !== 1) return false;
+      if (Date.now() - ws.deserializeAttachment() <= SILENT) return true;
+      ws.close(1001);
+      return false;
+    });
+  }
+
+  /** Counted again after some seconds at the earliest, so that many Palms asking at once cost little. */
+  count() {
+    if (Date.now() - this.last.at > 5_000) this.last = { at: Date.now(), n: this.live().length };
+    return String(this.last.n);
+  }
+
+  async fetch(request) {
+    const from = request.headers.get("CF-Connecting-IP") ?? "";
+    // One IPv6 connection has a whole /64 of addresses.
+    const tag = from.includes(":") ? from.split(":").slice(0, 4).join(":") : from || "local";
+    if (this.live(tag).length >= TOGETHER) return json({ error: "Too many connections" }, 429);
+    const [theirs, ours] = Object.values(new WebSocketPair());
+    this.state.acceptWebSocket(ours, [tag]);
+    ours.serializeAttachment(Date.now());
+    this.last.at = 0;
+    ours.send(this.count());
+    return new Response(null, { status: 101, webSocket: theirs });
+  }
+
+  webSocketMessage(ws) {
+    // Nobody needs the number this often: it would only use up the free plan.
+    if (Date.now() - ws.deserializeAttachment() < 5_000) return ws.close(1008);
+    ws.serializeAttachment(Date.now());
+    ws.send(this.count());
+  }
+
+  webSocketClose(ws) {
+    this.last.at = 0;
+    ws.close();
+  }
+}
+
+/** Only for Palm's own window: a web page must not count its visitors as open Palms. */
+async function enter(request, env) {
+  if (request.headers.get("Upgrade") !== "websocket" || request.headers.get("Origin") !== "http://tauri.localhost") throw new Refused(403, "Only for Palm");
+  await slowly(request, env.JOINS);
+  return env.OPEN.get(env.OPEN.idFromName("all")).fetch(request);
 }
 
 function named(path) {
@@ -322,7 +364,7 @@ async function answer(request, env) {
   if (path === "/v1/packs" && method === "POST") return publish(request, env);
   if (path === "/v1/mine" && method === "GET") return mine(request, env);
   if (path === "/v1/stars" && method === "GET") return starred(env);
-  if (path === "/v1/here" && method === "PUT") return here(request, env);
+  if (path === "/v1/open" && method === "GET") return enter(request, env);
   if (path.startsWith("/v1/stars/") && (method === "PUT" || method === "DELETE")) return star(named(path), method === "PUT", request, env);
   const id = /^\/v1\/packs\/(M-[0-9A-Z]{8})$/.exec(path)?.[1];
   if (id && method === "GET") return one(id, env);
