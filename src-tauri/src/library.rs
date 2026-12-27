@@ -111,10 +111,9 @@ impl RecFile {
             }
         }
         // VISE's own plugins, such as its menu, have no slot: they are switched one by one.
-        let own = self.slot.is_none() && self.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("asi"));
-        if own {
-            out.extend(runner::toggled_path(&self.path, Slot::Plugin, false));
-        }
+        let forms = if self.slot.is_none() { runner::plugin_forms(&self.path) } else { vec![] };
+        let own = !forms.is_empty();
+        out.extend(forms);
         if (own || self.slot.is_some_and(|s| s != Slot::Native))
             && let Some((dir, name)) = self.path.parent().zip(self.path.file_name()).filter(|(d, _)| d.parent().is_some_and(runner::is_suspect_dir))
         {
@@ -1249,6 +1248,69 @@ mod tests {
         assert!(a.owns(&f.p("plugins/.disabled/menu.asi")));
         // Really gone is still said.
         fs::remove_file(f.p("plugins/.disabled/menu.asi")).unwrap();
+        assert_eq!(a.state(), State::Damaged);
+    }
+
+    #[test]
+    fn a_vise_update_in_lmb_switches_its_keyboard_support_off_once_and_then_leaves_it() {
+        let (t, exe) = runner::tests::lmb_fixture();
+        let lib = Library::new(&t.path().join("data"));
+        let mut f = Fx { t, exe, lib, n: 0 };
+        let vise = |v: &str| {
+            let bundle = r#"{"schema":"vise.bundle_manifest.v1","platform":"windows-x64","entry_proxy":"xinput1_4.dll"}"#.to_string();
+            let mut files = vec![("vise-bundle.json", bundle), ("vise_core.dll", format!("MZ core {v}")), ("xinput1_4.dll", "MZ".into()), ("plugins/vise-mnk.asi", format!("MZ mnk {v}"))];
+            let hash = |b: &str| {
+                let at = std::env::temp_dir().join(format!("palm-sum-{}", new_id()));
+                fs::write(&at, b).unwrap();
+                let h = fsx::sha256_file(&at).unwrap();
+                fs::remove_file(at).unwrap();
+                h
+            };
+            let sums = files.iter().map(|(n, b)| format!("{}  {n}\n", hash(b))).collect::<String>();
+            files.push(("SHA256SUMS.txt", sums));
+            files
+        };
+        let put = |f: &mut Fx, v: &str| {
+            let files = vise(v);
+            f.install("vise", &files.iter().map(|(n, b)| (*n, b.as_str())).collect::<Vec<_>>()).unwrap()
+        };
+        let (on, off) = ("plugins/vise-mnk.asi", "plugins/vise-mnk.asi.disabled");
+        // As an earlier Palm left it: on, beside the copy LMB had switched off.
+        let mut old = put(&mut f, "1");
+        let mnk = old.files.iter_mut().find(|x| x.path == f.p(off)).unwrap();
+        mnk.path = f.p(on);
+        f.lib.save(&[old]).unwrap();
+        fs::rename(f.p(off), f.p(on)).unwrap();
+        fs::write(f.p(off), "MZ mnk 0").unwrap();
+        let before = f.snapshot();
+        let new = put(&mut f, "2");
+        assert!(!f.p(on).exists() && f.read(off) == "MZ mnk 2" && new.state() != State::Damaged);
+        let set = f.lib.store.sets().into_iter().find(|s| s.label.starts_with("Update")).unwrap();
+        f.lib.restore(&set.id, &|_, _, _| {}).unwrap();
+        assert_eq!(f.snapshot(), before);
+        // Switched on by the user after that, it stays on.
+        put(&mut f, "2");
+        fs::rename(f.p(off), f.p(on)).unwrap();
+        let new = put(&mut f, "3");
+        assert!(!f.p(off).exists() && f.read(on) == "MZ mnk 3" && new.state() != State::Damaged);
+        f.lib.uninstall(&new.id, false, &|_, _, _| {}).unwrap();
+        assert!(!f.p(on).exists(), "what was there before Palm comes back, still off");
+        assert_eq!(f.read(off), "MZ mnk 0");
+    }
+
+    #[test]
+    fn a_plugin_of_vise_that_lmb_switched_off_is_known_under_either_name() {
+        let mut f = Fx::new();
+        let mut a = f.install("vise", &[("plugins/mnk.asi", "MZ mnk")]).unwrap();
+        a.files[0].slot = None;
+        fs::rename(f.p("plugins/mnk.asi"), f.p("plugins/mnk.asi.disabled")).unwrap();
+        assert_eq!(a.state(), State::Fixed);
+        assert!(a.owns(&f.p("plugins/mnk.asi.disabled")));
+        // Recorded while off, switched on since.
+        a.files[0].path = f.p("plugins/mnk.asi.disabled");
+        fs::rename(f.p("plugins/mnk.asi.disabled"), f.p("plugins/mnk.asi")).unwrap();
+        assert_eq!(a.state(), State::Fixed);
+        fs::remove_file(f.p("plugins/mnk.asi")).unwrap();
         assert_eq!(a.state(), State::Damaged);
     }
 

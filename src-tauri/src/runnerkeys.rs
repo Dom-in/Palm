@@ -71,6 +71,12 @@ fn lmb_toml(r: &Runner) -> Option<PathBuf> {
     r.dir.parent().filter(|_| r.name == runner::LMB).map(|h| h.join("lmb.toml")).filter(|p| p.is_file())
 }
 
+/// Whether LMB's own keyboard and mouse support is on, as it is unless its settings say otherwise.
+pub fn lmb_kbm(r: &Runner) -> bool {
+    let text = lmb_toml(r).and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    r.name == runner::LMB && !runner::toml_section(&text, "controls").iter().any(|(k, v)| k == "kbm_enabled" && v == "false")
+}
+
 /// The file a runner keeps its keyboard and mouse controls in, if it has one Palm may change.
 pub fn controls_file(r: &Runner) -> Option<PathBuf> {
     if r.name == runner::SUSPECT || lmb_toml(r).is_some() {

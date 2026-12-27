@@ -618,10 +618,14 @@ fn vise_bundle(stage: &Path, files: &[String], root: &str, r: &Runner, plan: &mu
         ensure!(listed.contains(&low), "{rel} is not covered by VISE's checksum list");
         // Upgrading while VISE is switched off must not switch it back on.
         // Nor may it switch a plugin of VISE back on that the user parked, such as its menu.
-        let parked = rel.rsplit_once('/').filter(|(dir, _)| dir.eq_ignore_ascii_case("plugins")).map(|(dir, name)| format!("{dir}/.disabled/{name}"));
+        let forms = if top == "plugins" { runner::plugin_forms(Path::new(rel)) } else { vec![] };
+        let parked = forms.iter().skip(1).find(|p| r.dir.join(p).is_file()).map(|p| p.to_string_lossy().replace('\\', "/"));
         let dest = if low == "xinput1_4.dll" && off {
             "xinput1_4.dll.off".into()
-        } else if let Some(p) = parked.filter(|p| r.dir.join(p).is_file() && !r.dir.join(rel).exists()) {
+        } else if low == "plugins/vise-mnk.asi" && crate::runnerkeys::lmb_kbm(r) {
+            // Beside LMB's own keyboard and mouse support it doubles input, and LMB warns. Off the way LMB does it.
+            parked.unwrap_or_else(|| format!("{rel}.disabled"))
+        } else if let Some(p) = parked.filter(|_| !r.dir.join(rel).exists()) {
             p
         } else {
             rel.to_string()
@@ -908,6 +912,44 @@ mod tests {
         assert_eq!(rels(&plan_for(&files, Some("VIctory"))), ["Native:x.asi"]);
         let p = plan_for(&[("LarpCity/x.asi", "MZ"), ("Vodka/x.asi", "MZ")], None);
         assert_eq!(p.variant.as_deref(), Some("Vodka"));
+    }
+
+    #[test]
+    fn vise_keeps_its_plugins_off_and_its_keyboard_support_out_of_lmbs_way() {
+        let (t, exe) = runner::tests::lmb_fixture();
+        let bin = exe.parent().unwrap().to_path_buf();
+        let stage = t.path().join("vise-stage");
+        let files = ["vise_core.dll", "xinput1_4.dll", "plugins/vise-mnk.asi", "plugins/vise-menu.asi"];
+        fs::create_dir_all(stage.join("plugins")).unwrap();
+        fs::write(stage.join("vise-bundle.json"), r#"{"schema":"vise.bundle_manifest.v1","platform":"windows-x64","entry_proxy":"xinput1_4.dll"}"#).unwrap();
+        let mut sums = String::new();
+        for f in files {
+            fs::write(stage.join(f), "MZ").unwrap();
+        }
+        for f in files.iter().chain(&["vise-bundle.json"]) {
+            sums += &format!("{}  {f}\n", fsx::sha256_file(&stage.join(f)).unwrap());
+        }
+        fs::write(stage.join("SHA256SUMS.txt"), sums).unwrap();
+        let plugins = || {
+            let p = build(&stage, &runner::inspect(&exe, None, None).unwrap(), None, Place::Auto, None).unwrap();
+            let mut v: Vec<_> = p.files.iter().map(|f| f.rel.clone()).filter(|d| d.starts_with("plugins/")).collect();
+            v.sort();
+            v
+        };
+        let at = |f: &str| bin.join("plugins").join(f);
+        fs::create_dir_all(at(".disabled")).unwrap();
+        assert_eq!(plugins(), ["plugins/vise-menu.asi", "plugins/vise-mnk.asi.disabled"]);
+        // Switched on by an earlier Palm, it goes off too.
+        fs::write(at("vise-mnk.asi"), "MZ").unwrap();
+        assert_eq!(plugins(), ["plugins/vise-menu.asi", "plugins/vise-mnk.asi.disabled"]);
+        // LMB's own support is off, so VISE's is wanted.
+        let toml = bin.parent().unwrap().join("lmb.toml");
+        fs::write(&toml, "[controls]\nkbm_enabled = false\n").unwrap();
+        assert_eq!(plugins(), ["plugins/vise-menu.asi", "plugins/vise-mnk.asi"]);
+        // Whoever parked a plugin, it stays off.
+        fs::rename(at("vise-mnk.asi"), at("vise-mnk.asi.disabled")).unwrap();
+        fs::write(at(".disabled/vise-menu.asi"), "MZ").unwrap();
+        assert_eq!(plugins(), ["plugins/.disabled/vise-menu.asi", "plugins/vise-mnk.asi.disabled"]);
     }
 
     #[test]

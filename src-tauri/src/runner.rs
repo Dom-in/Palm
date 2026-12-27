@@ -656,6 +656,18 @@ fn active_name(file: &str) -> (&str, bool) {
     }
 }
 
+/// Where a plugin of VISE may lie: switched on first, then parked by Palm or, as `x.asi.disabled`, by
+/// LMB's launcher. Empty for other files.
+pub fn plugin_forms(path: &Path) -> Vec<PathBuf> {
+    let Some((dir, file)) = path.parent().zip(path.file_name().and_then(|n| n.to_str())) else { return vec![] };
+    let (name, _) = active_name(file);
+    if !has_ext(name, &["asi"]) {
+        return vec![];
+    }
+    let home = dir.parent().filter(|_| dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case(".disabled"))).unwrap_or(dir);
+    vec![home.join(name), home.join(".disabled").join(name), home.join(format!("{name}.disabled")), home.join(format!("{name}.off"))]
+}
+
 fn has_ext(name: &str, exts: &[&str]) -> bool {
     name.rsplit_once('.').is_some_and(|(_, e)| exts.iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
