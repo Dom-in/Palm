@@ -866,6 +866,11 @@ impl Library {
         })
     }
 
+    /// See `Store::share`.
+    pub fn share_backups(&self) -> u64 {
+        self.store.share()
+    }
+
     /// Delete backup sets older than `days`, except ones an installed mod still needs.
     pub fn purge(&self, days: i64) -> Result<usize> {
         let cutoff = (chrono::Utc::now() - chrono::Duration::days(days)).to_rfc3339();

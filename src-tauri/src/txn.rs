@@ -9,6 +9,7 @@
 //! the journal the next time Palm starts.
 
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
 };
@@ -91,6 +92,17 @@ fn swap(from: &Path, to: &Path) -> std::io::Result<()> {
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
+}
+
+/// In a backup set once `Store::share` went through it: the checksum of each copy.
+const SHARED: &str = "shared.json";
+
+/// Replace `copy` with another name of `same`. Until the link is there, the copy stays.
+fn link_over(same: &Path, copy: &Path) -> std::io::Result<()> {
+    let tmp = temp_name(copy);
+    let _ = fs::remove_file(&tmp);
+    fs::hard_link(same, &tmp)?;
+    fs::rename(&tmp, copy).inspect_err(|_| drop(fs::remove_file(&tmp)))
 }
 
 fn place(from: &Path, target: &Path) -> Result<()> {
@@ -273,6 +285,42 @@ impl Store {
         sets
     }
 
+    /// Keep content that several backup sets hold only once on the disk. An update backs up all of a mod's files,
+    /// and most are the same each time. Every set keeps its files: the copies become hard links, and nothing
+    /// writes into one. Returns the bytes freed.
+    pub fn share(&self) -> u64 {
+        let mut known: HashMap<String, PathBuf> = HashMap::new();
+        let (mut fresh, mut freed) = (vec![], 0);
+        for set in self.sets() {
+            let dir = self.backups.join(&set.id);
+            // A missing file reads as an empty one.
+            match fsx::read_json::<HashMap<String, String>>(&dir.join(SHARED)) {
+                Ok(done) if dir.join(SHARED).exists() => known.extend(done.into_iter().map(|(name, sha)| (sha, dir.join(name)))),
+                _ => fresh.push((dir, set)),
+            }
+        }
+        for (dir, set) in fresh {
+            // A change is under way, or was interrupted: next time.
+            if self.pending() {
+                break;
+            }
+            let mut done = HashMap::new();
+            for copy in set.files.iter().map(|f| &f.copy).filter(|c| c.parent() == Some(&dir)) {
+                let (Ok(sha), Some(name), Ok(size)) = (fsx::sha256_file(copy), copy.file_name(), fs::metadata(copy).map(|m| m.len())) else { continue };
+                // Read once more: a damaged copy must not take the place of a good one.
+                match known.get(&sha).filter(|k| *k != copy && fsx::sha256_file(k).is_ok_and(|s| s == sha)) {
+                    // Too small to matter: the file system keeps these in its table.
+                    _ if size < 1024 => continue,
+                    Some(same) if link_over(same, copy).is_ok() => freed += size,
+                    _ => drop(known.insert(sha.clone(), copy.clone())),
+                }
+                done.insert(name.to_string_lossy().into_owned(), sha);
+            }
+            let _ = fsx::write_json(&dir.join(SHARED), &done);
+        }
+        freed
+    }
+
     pub fn drop_set(&self, id: &str) -> Result<()> {
         ensure!(fsx::safe_name(id), "Invalid backup name");
         let dir = self.backups.join(id);
@@ -319,6 +367,43 @@ mod tests {
             assert!(!self.p("game/sub").exists());
             assert!(!self.store.pending());
         }
+    }
+
+    #[test]
+    fn the_same_content_is_kept_once_and_every_backup_still_works() {
+        let f = Fx::new();
+        let (game, big) = (f.p("game/big.asi"), "x".repeat(5000));
+        let put = |text: &str| {
+            let p = f.p("new/big");
+            fs::write(&p, text).unwrap();
+            vec![(game.clone(), Some(p))]
+        };
+        fs::write(&game, &big).unwrap();
+        for (id, next) in [("a", big.as_str()), ("b", big.as_str()), ("c", "other")] {
+            f.store.run(id, "x", put(next), &|_, _, _| {}, |_| Ok(())).unwrap();
+        }
+        assert_eq!(f.store.share(), 10_000, "three copies of the same, one stays");
+        assert_eq!(f.store.share(), 0, "done once");
+        let copies: Vec<PathBuf> = ["a", "b", "c"].map(|id| f.store.backups.join(id).join("0000-big.asi")).into();
+        assert!(copies.iter().all(|c| fs::read_to_string(c).unwrap() == big));
+
+        // A later set joins them, and going back to a backup writes to the game's file only.
+        place(&copies[0], &game).unwrap();
+        f.store.run("d", "x", put("new"), &|_, _, _| {}, |_| Ok(())).unwrap();
+        assert_eq!((f.store.share(), fs::read_to_string(&game).unwrap().as_str()), (5000, "new"));
+        place(&copies[1], &game).unwrap();
+        fs::write(&game, "changed by the game").unwrap();
+        for id in ["a", "b", "d"] {
+            f.store.drop_set(id).unwrap();
+        }
+        assert_eq!(fs::read_to_string(&copies[2]).unwrap(), big, "the others may go");
+
+        // A damaged copy is not taken for the others.
+        fs::write(&copies[2], "damaged").unwrap();
+        fs::write(&game, &big).unwrap();
+        f.store.run("e", "x", put("new"), &|_, _, _| {}, |_| Ok(())).unwrap();
+        assert_eq!(f.store.share(), 0);
+        assert_eq!(fs::read_to_string(f.store.backups.join("e").join("0000-big.asi")).unwrap(), big);
     }
 
     #[test]

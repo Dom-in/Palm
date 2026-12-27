@@ -3926,6 +3926,9 @@ fn setup(app: &AppHandle) -> Result<()> {
         if let Ok(freed @ 1..) = s.net.tidy(crate::net::unix().saturating_sub(14 * 86_400)) {
             say(&s.data, &format!("Deleted {} MB of old saved pictures", freed.div_ceil(1 << 20)));
         }
+        if let freed @ 1.. = s.library.share_backups() {
+            say(&s.data, &format!("Freed {} MB: backups with the same files now share them", freed.div_ceil(1 << 20)));
+        }
     });
     Ok(())
 }
