@@ -180,7 +180,8 @@ export const de: Record<string, string> = {
   "Palm leaves 1 file out": "Palm lässt 1 Datei weg",
   "Palm leaves {n} files out": "Palm lässt {n} Dateien weg",
   "Scripts, and files that would replace a Windows library. Many mods bring them for installing by hand. Palm does not install or run them.": "Skripte und Dateien, die eine Windows-Bibliothek ersetzen würden. Viele Mods bringen sie für die Installation von Hand mit. Palm installiert sie nicht und führt sie nicht aus.",
-  "You download it yourself on its website.": "Du lädst ihn selbst auf seiner Website herunter.",
+  "You download these yourself": "Diese lädst du selbst herunter",
+  "Their websites do not let Palm download. During the install, Palm shows you each page, then picks the file up, checks it and asks if it finds a program.": "Von ihren Websites darf Palm nicht herunterladen. Während der Installation zeigt Palm dir jede Seite, übernimmt dann die Datei, prüft sie und fragt dich, wenn es ein Programm findet.",
   "Before the download, Palm can only look into ZIP files.": "Vor dem Download kann Palm nur in ZIP-Dateien hineinsehen.",
   "Its server does not let Palm look inside the file.": "Sein Server lässt Palm nicht in die Datei hineinsehen.",
   "The server with its file does not answer, so the download may fail too.": "Der Server mit seiner Datei antwortet nicht, daher kann auch der Download fehlschlagen.",
@@ -2275,6 +2276,7 @@ export const de: Record<string, string> = {
 
 /** Texts with variable parts that come from the app's core: the English pattern, then the German with $1, $2. */
 export const patterns: [RegExp, string][] = [
+  [/^Could not reach (.+?)\. Check your internet connection, and whether your internet provider or a security program blocks this site\.$/, "$1 ist nicht erreichbar. Prüf deine Internetverbindung und ob dein Internetanbieter oder ein Sicherheitsprogramm diese Seite sperrt."],
   [/^(.+) and (.+) already share one saves folder$/, "$1 und $2 nutzen schon denselben Spielstand-Ordner"],
   [/^No (Vodka|Shadder|LMB|Suspect) test results$/, "Keine Testergebnisse für $1"],
   [/^Works on (Vodka|Shadder|LMB|Suspect) for (\d+) of (\d+) testers$/, "Läuft auf $1 bei $2 von $3 Testern"],

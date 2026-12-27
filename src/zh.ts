@@ -674,7 +674,8 @@ export const zh: Record<string, string> = {
   "Palm leaves 1 file out": "Palm 会略过 1 个文件",
   "Palm leaves {n} files out": "Palm 会略过 {n} 个文件",
   "Scripts, and files that would replace a Windows library. Many mods bring them for installing by hand. Palm does not install or run them.": "脚本，以及会取代 Windows 系统库的文件。许多模组附带它们是为了手动安装。Palm 不会安装或运行它们。",
-  "You download it yourself on its website.": "需要你自己在它的网站上下载。",
+  "You download these yourself": "这些需要你自己下载",
+  "Their websites do not let Palm download. During the install, Palm shows you each page, then picks the file up, checks it and asks if it finds a program.": "它们的网站不允许 Palm 下载。安装时，Palm 会为你打开每个页面，然后取得文件并检查，若发现程序会先询问你。",
   "Before the download, Palm can only look into ZIP files.": "下载前，Palm 只能查看 ZIP 文件的内容。",
   "Its server does not let Palm look inside the file.": "它的服务器不允许 Palm 查看文件内容。",
   "The server with its file does not answer, so the download may fail too.": "存放其文件的服务器没有响应，因此下载也可能失败。",
@@ -2278,5 +2279,7 @@ export const zh: Record<string, string> = {
   "It takes the place of a Windows library. Palm leaves it out.": "它会取代 Windows 系统库。Palm 不会安装它。",
 };
 
-// 中文不需要按原文正则改写，留空即可；未命中时由英文原文直出。
-export const patterns: [RegExp, string][] = [];
+// 中文大多不需要按原文正则改写；未命中时由英文原文直出。
+export const patterns: [RegExp, string][] = [
+  [/^Could not reach (.+?)\. Check your internet connection, and whether your internet provider or a security program blocks this site\.$/, "无法连接 $1。请检查网络连接，以及你的网络运营商或安全软件是否屏蔽了该网站。"],
+];

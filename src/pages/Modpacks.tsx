@@ -1,6 +1,6 @@
 // "Modpacks": collections of mods that users share. Find one, look into it, install it, and look after your own.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Boxes, Check, CircleHelp, Cpu, ExternalLink, FileWarning, Flag, Globe, KeyRound, Loader2, Pencil, Plus, RefreshCw, Search, ShieldAlert, ShieldCheck, ShieldQuestion, Trash2, Wrench, X } from "lucide-react";
+import { ArrowLeft, Boxes, Check, CircleHelp, Cpu, Download, ExternalLink, FileWarning, Flag, Globe, KeyRound, Loader2, Pencil, Plus, RefreshCw, Search, ShieldAlert, ShieldCheck, ShieldQuestion, Trash2, Wrench, X } from "lucide-react";
 import { ago, api, day, size, type Pack, type PackFollowed, type PackMod, type PackOpen, type PackProgram, type PackRunner, type Scan } from "../api";
 import { INTENSITY, PACK_RUNNERS, suits, type PackState, type Picks } from "../packs";
 import { Art, Button, Empty, Head, inUse, Link, Modal, Run, RunnerPick, Tabs, useStore } from "../ui";
@@ -702,6 +702,7 @@ function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
   const odd = strange.filter((x) => !x.left_out);
   const leftOut = strange.filter((x) => x.left_out);
   const later = pack.mods.filter((m) => ["later", "failed"].includes(scans[m.uid]?.state ?? ""));
+  const byHand = pack.mods.filter((m) => scans[m.uid]?.state === "hand");
   const pickOf = (uid: string) => picks[uid] ?? (scans[uid]?.allowed ? "allow" : null);
   const open = coming.filter((m) => scans[m.uid]?.programs.length && !pickOf(m.uid));
   const ready = coming.filter((m) => pickOf(m.uid) !== "skip" && scans[m.uid]?.state !== "gone");
@@ -800,7 +801,7 @@ function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
             <Loader2 size={15} className="spin" aria-hidden /> {t("Palm checks the mods: {n} of {total}", { n: checked.length, total: pack.mods.length })}
           </p>
         ) : (
-          !risky.length && !strange.length && !later.length && (
+          !risky.length && !strange.length && !later.length && !byHand.length && (
             <div className="note good">
               <p>
                 <ShieldCheck size={16} aria-hidden /> {t("No programs and no unexpected files found. Windows Security scans each download too.")}
@@ -842,6 +843,19 @@ function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
                 <li key={m.uid}>
                   {m.name} {scans[m.uid]!.why && <small>{tr(scans[m.uid]!.why)}</small>}
                 </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {byHand.length > 0 && (
+          <div className="pack-odd">
+            <b>
+              <Download size={16} aria-hidden /> {t("You download these yourself")}
+            </b>
+            <p className="soft">{t("Their websites do not let Palm download. During the install, Palm shows you each page, then picks the file up, checks it and asks if it finds a program.")}</p>
+            <ul>
+              {byHand.map((m) => (
+                <li key={m.uid}>{m.name}</li>
               ))}
             </ul>
           </div>

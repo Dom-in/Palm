@@ -280,7 +280,10 @@ impl Downloads {
         let ask = async {
             let e = match resumed(self.net.client.get(&item.url)).send().await {
                 Ok(r) => return Ok(r),
-                Err(e) => Lost(friendly(&host, &e).to_string()),
+                Err(e) => {
+                    let at = if e.is_connect() { crate::net::holder(&item.url).await } else { None };
+                    Lost(friendly(at.as_deref().unwrap_or(&host), &e).to_string())
+                }
             };
             let Some(req) = self.net.through_api(&item.url).await else { return Err(e) };
             self.say(&item, &format!("{e}, so it is asked for through GitHub's API"));

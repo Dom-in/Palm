@@ -354,7 +354,7 @@ pub struct Odd {
 
 #[derive(Debug, Default, Serialize)]
 pub struct Scan {
-    /// "clean", "programs", "later" (it can only be looked into once downloaded), "gone" or "failed".
+    /// "clean", "programs", "later" (it can only be looked into once downloaded), "hand" (the user downloads it on its site), "gone" or "failed".
     state: &'static str,
     why: Option<String>,
     /// The release this is about, by its own tag.
@@ -460,8 +460,7 @@ async fn scan(s: &App, uid: &str, version: Option<&str>) -> Result<Scan> {
     }
     let Some((r, a)) = forge::best(&all) else {
         return Ok(if empty {
-            let why = sources::by_hand(&info.source).then(|| "You download it yourself on its website.".into());
-            Scan { state: "later", why, version: version.map(Into::into).or(info.version.clone()), allowed, ..Default::default() }
+            Scan { state: if sources::by_hand(&info.source) { "hand" } else { "later" }, version: version.map(Into::into).or(info.version.clone()), allowed, ..Default::default() }
         } else {
             Scan { state: "gone", version: version.map(Into::into), allowed, ..Default::default() }
         });
@@ -476,10 +475,9 @@ async fn scan(s: &App, uid: &str, version: Option<&str>) -> Result<Scan> {
         _ => Some(vec![(a.name.clone(), a.size)]),
     };
     let Some(files) = files else {
-        (out.state, out.why) = if peek::answers(&s.net, &a.url).await {
-            ("later", Some("Its server does not let Palm look inside the file.".into()))
-        } else {
-            ("failed", Some("The server with its file does not answer, so the download may fail too.".into()))
+        (out.state, out.why) = match peek::answers(&s.net, &a.url).await {
+            Ok(()) => ("later", Some("Its server does not let Palm look inside the file.".into())),
+            Err(why) => ("failed", Some(why.unwrap_or_else(|| "The server with its file does not answer, so the download may fail too.".into()))),
         };
         return Ok(out);
     };

@@ -399,11 +399,23 @@ fn starts_as_picture(file: &std::path::Path) -> bool {
         && (b.starts_with(b"\x89PNG") || b.starts_with(&[0xFF, 0xD8]) || b.starts_with(b"GIF8") || (b.starts_with(b"RIFF") && b.ends_with(b"WEBP")))
 }
 
+/// Which site a file is really on: the one asked may only point to another, and errors name the first.
+pub async fn holder(url: &str) -> Option<String> {
+    let client = reqwest::Client::builder().user_agent(AGENT).redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(8)).build().ok()?;
+    let mut at = reqwest::Url::parse(url).ok()?;
+    for _ in 0..5 {
+        let Ok(r) = client.get(at.clone()).send().await else { break };
+        let Some(next) = r.headers().get("location").and_then(|l| at.join(l.to_str().ok()?).ok()) else { break };
+        at = next;
+    }
+    at.host_str().map(Into::into)
+}
+
 pub fn friendly(host: &str, e: &reqwest::Error) -> anyhow::Error {
     if e.is_timeout() {
         anyhow!("{host} took too long to answer")
     } else if e.is_connect() {
-        anyhow!("Could not reach {host}. Check your internet connection.")
+        anyhow!("Could not reach {host}. Check your internet connection, and whether your internet provider or a security program blocks this site.")
     } else {
         anyhow!("Connection to {host} failed: {}", e.to_string().split(" for url").next().unwrap_or_default())
     }

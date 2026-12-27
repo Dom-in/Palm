@@ -34,9 +34,13 @@ pub async fn files(net: &Net, url: &str) -> Option<Vec<(String, u64)>> {
     .ok()?
 }
 
-/// Whether the server with the file can be reached at all.
-pub async fn answers(net: &Net, url: &str) -> bool {
-    tokio::time::timeout(Duration::from_secs(10), net.client.get(url).header("Range", "bytes=0-0").send()).await.is_ok_and(|r| r.is_ok_and(|r| r.status().is_success()))
+/// Whether the server with the file can be reached at all. The error names the one that cannot, if that is known.
+pub async fn answers(net: &Net, url: &str) -> Result<(), Option<String>> {
+    match tokio::time::timeout(Duration::from_secs(10), net.client.get(url).header("Range", "bytes=0-0").send()).await {
+        Ok(Ok(r)) if r.status().is_success() => Ok(()),
+        Ok(Err(e)) if e.is_connect() => Err(crate::net::holder(url).await.map(|host| crate::net::friendly(&host, &e).to_string())),
+        _ => Err(None),
+    }
 }
 
 async fn part(net: &Net, url: &str, range: &str) -> Option<Vec<u8>> {
@@ -92,6 +96,17 @@ mod tests {
         assert_eq!(look(&[("plugins/a.asi", b"MZ"), ("exe.txt", b"PK")]), None);
         assert!(list(b"no archive").is_none() && names(b"PK\x01\x02short").is_none());
         assert_eq!(names(b"PK\x05\x06"), Some(vec![]));
+    }
+
+    #[tokio::test]
+    async fn a_file_on_a_site_that_cannot_be_reached_names_that_site() {
+        let t = tempfile::tempdir().unwrap();
+        let net = Net::new(t.path().into(), None).unwrap();
+        let away = "HTTP/1.1 302 Found\r\nLocation: http://files.invalid/m.zip\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        // Asked twice: by the check, and to learn where the file is.
+        let (host, _seen) = crate::net::tests::stand_in(vec![away.into(), away.into()]);
+        let why = answers(&net, &format!("http://{host}/m.zip")).await.unwrap_err().unwrap();
+        assert!(why.starts_with("Could not reach files.invalid."), "{why}");
     }
 
     #[tokio::test]
