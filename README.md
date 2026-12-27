@@ -81,7 +81,7 @@
 
 After an update, Palm shows what changed in a window you close with the X. "Release notes" at the bottom left shows them again, with earlier versions.
 
-Palm updates itself when it starts. Every update is checked against Palm's signing key before it is installed. You can turn this off in Settings.
+Palm updates itself when it starts. Every update is checked against Palm's signing key before it is installed. You can turn this off in Settings. A Palm that is two or more releases behind shows only its update screen until it is updated, also with this setting off. Your mods keep working in the game, and without a connection Palm opens as usual.
 
 </details>
 

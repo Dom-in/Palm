@@ -63,8 +63,11 @@ jobs:
           # Otherwise emojis and accents in the notes arrive garbled.
           [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
           $notes = ((git log -1 --format=%b) -join "`n").Split('Co-Authored-By:')[0].Trim()
+          # The release before this one. Anything older has to update before it works again.
+          $oldest = "$(gh release view --json tagName --jq .tagName)".TrimStart('v')
           @{
             version   = $env:VERSION
+            oldest    = $oldest
             notes     = $notes
             pub_date  = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
             platforms = @{ 'windows-x86_64' = @{

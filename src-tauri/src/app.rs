@@ -3736,14 +3736,31 @@ pub(crate) fn is_installed() -> bool {
     std::env::current_exe().is_ok_and(|e| e.with_file_name("uninstall.exe").is_file())
 }
 
+/// Whether this Palm is older than the oldest one its newest release still allows. The release workflow notes that
+/// one in latest.json: the release before the newest.
+fn too_old(have: &str, newest: &str, latest: &serde_json::Value) -> bool {
+    let v = runner::semver;
+    // One above the newest is a mistake, and would lock out the newest too.
+    latest["oldest"].as_str().is_some_and(|o| v(have) < v(o) && v(o) <= v(newest))
+}
+
+#[derive(Serialize)]
+struct PalmUpdate {
+    version: String,
+    /// This Palm is too old and must be updated before it is used.
+    must: bool,
+    installed: bool,
+}
+
 /// The newest Palm version, when it is newer than this one.
 #[tauri::command]
-async fn app_update(app: AppHandle) -> Res<Option<String>> {
-    if !is_installed() {
+async fn app_update(app: AppHandle) -> Res<Option<PalmUpdate>> {
+    let found = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| format!("Could not check for a new version: {e}"))?;
+    let found = found.map(|u| PalmUpdate { must: too_old(&u.current_version, &u.version, &u.raw_json), version: u.version, installed: is_installed() });
+    if !is_installed() && !found.as_ref().is_some_and(|u| u.must) {
         return Err("This copy of Palm was not installed, so it cannot update itself. Run the installer once.".into());
     }
-    let found = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| format!("Could not check for a new version: {e}"))?;
-    Ok(found.map(|u| u.version))
+    Ok(found)
 }
 
 /// Download the new version, check its signature, then hand over to the installer, which
@@ -4515,6 +4532,18 @@ mod tests {
         assert_eq!(used(&s), ["portwatch", "gta6mods", gta6modsfr::ID]);
         s.sources_on.push(boards::LIBERTY.into());
         assert_eq!(used(&s).last(), Some(&boards::LIBERTY));
+    }
+
+    #[test]
+    fn a_palm_two_releases_behind_must_update() {
+        use serde_json::json;
+        let latest = json!({ "version": "1.0.20", "oldest": "1.0.19" });
+        let must = |have| too_old(have, "1.0.20", &latest);
+        assert!(must("1.0.18") && must("1.0.9") && !must("1.0.19") && !must("1.0.20"));
+        assert!(!too_old("1.0.25", "1.1.0", &json!({ "oldest": "1.0.25" })) && too_old("1.0.24", "1.1.0", &json!({ "oldest": "1.0.25" })));
+        for odd in [json!({}), json!({ "oldest": null }), json!({ "oldest": "" }), json!({ "oldest": "9.0.0" })] {
+            assert!(!too_old("1.0.1", "1.0.20", &odd), "{odd}");
+        }
     }
 
     #[test]

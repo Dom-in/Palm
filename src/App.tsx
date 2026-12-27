@@ -138,6 +138,10 @@ export function App() {
   const versionRef = useRef(version);
   versionRef.current = version;
   const [palmUpdate, setPalmUpdate] = useState<string | null>(null);
+  /** This Palm is too old to be used: it can update itself, or has to be downloaded. */
+  const [tooOld, setTooOld] = useState<"" | "update" | "download">("");
+  /** Why the last update of Palm failed. */
+  const [stuck, setStuck] = useState("");
   const [notes, setNotes] = useState<"update" | "asked" | null>(null);
   const [legal, setLegal] = useState(false);
   const [vodka, setVodka] = useState(false);
@@ -367,19 +371,30 @@ export function App() {
 
   const updatePalm = useCallback(async () => {
     setUpdating(true);
+    setStuck("");
     // On success the installer closes Palm, so coming back here means it did not work.
-    await attempt(() => api.installAppUpdate());
+    await attempt(() =>
+      api.installAppUpdate().catch((e) => {
+        setStuck(String(e));
+        throw e;
+      }),
+    );
     setUpdating(false);
   }, [attempt]);
   // At start a new version installs right away. One found later waits for a click.
   const auto = boot?.settings.autoUpdate;
+  const palmAsked = useRef(false);
   useEffect(() => {
-    if (!auto) return;
+    if (auto === undefined) return;
     const check = (first: boolean) =>
       api.appUpdate().then(
         (v) => {
-          setPalmUpdate(v);
-          if (v && first) void updatePalm();
+          // Only the first answer locks: later ones would take away what is being worked on.
+          if (v?.must && !palmAsked.current) setTooOld(v.installed ? "update" : "download");
+          palmAsked.current = true;
+          if (!auto && !v?.must) return;
+          setPalmUpdate(v?.version ?? null);
+          if (v?.installed && auto && first) void updatePalm();
         },
         () => {}, // offline, or a copy that was not installed
       );
@@ -612,6 +627,26 @@ export function App() {
       <>
         <Splash stage={stage} />
         <Titlebar active={open} />
+      </>
+    );
+
+  if (tooOld)
+    return (
+      <>
+        <Titlebar active={open} />
+        <div className="fatal" role="alert">
+          <img src={logo} alt="" width={64} height={64} />
+          <h1>{updating ? t("Updating Palm to {version}", { version: palmUpdate ?? "" }) : t("This Palm is too old")}</h1>
+          <p>{updating ? t("It restarts by itself.") : t("You have {have}. Update to {version} to go on using Palm.", { have: versionText(boot), version: palmUpdate ?? "" })}</p>
+          <p className="soft">{t("Your mods are not affected.")}</p>
+          {stuck && <p>{tr(stuck)}</p>}
+          {!updating && tooOld === "update" && (
+            <Button kind="main" onClick={() => void updatePalm()}>
+              {stuck ? t("Try again") : t("Update Palm")}
+            </Button>
+          )}
+          {!updating && (tooOld === "download" || stuck) && <Button onClick={() => void api.openUrl(`${boot.repo}/releases/latest`)}>{t("Download the installer")}</Button>}
+        </div>
       </>
     );
 

@@ -493,11 +493,11 @@ export function SettingsPage() {
       {view === "about" && (
         <section className="panel">
           <h2>Palm {versionText(s.boot)}</h2>
-          <Line name={t("Update Palm automatically")} text={t("Checked when Palm starts. New versions come from Palm's own GitHub releases.")}>
+          <Line name={t("Update Palm automatically")} text={t("Checked when Palm starts. New versions come from Palm's own GitHub releases. A Palm two or more releases behind must be updated, even with this off.")}>
             <Button
               onClick={() =>
                 void s.attempt(async () => {
-                  const v = await api.appUpdate();
+                  const v = (await api.appUpdate())?.version ?? null;
                   s.setPalmUpdate(v);
                   s.toast(v ? t("Palm {version} is ready to install", { version: v }) : t("You have the newest version"));
                 })

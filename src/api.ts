@@ -500,7 +500,8 @@ export const api = {
   log: () => invoke<string>("log_tail"),
   diagnostics: () => invoke<string>("diagnostics"),
   clearCache: () => invoke<void>("clear_cache"),
-  appUpdate: () => invoke<string | null>("app_update"),
+  /** `must`: this Palm is too old to go on without it. */
+  appUpdate: () => invoke<{ version: string; must: boolean; installed: boolean } | null>("app_update"),
   installAppUpdate: () => invoke<void>("app_update_install"),
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   /** What Windows Security said about the last download of this mod it blocked. */

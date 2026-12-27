@@ -204,7 +204,7 @@ pub fn suspect_engine(home: &Path) -> Option<PathBuf> {
 }
 
 /// A version in the launcher's order: a pre-release comes before its release.
-fn semver(v: &str) -> (Vec<u64>, bool, Vec<(u64, String)>) {
+pub fn semver(v: &str) -> (Vec<u64>, bool, Vec<(u64, String)>) {
     let (core, pre) = v.trim_start_matches('v').split_once('-').unwrap_or((v.trim_start_matches('v'), ""));
     let part = |p: &str| p.parse().map_or_else(|_| (u64::MAX, p.to_string()), |n| (n, String::new()));
     (core.split('.').map(|p| p.parse().unwrap_or(0)).collect(), pre.is_empty(), pre.split('.').filter(|p| !p.is_empty()).map(part).collect())
