@@ -337,7 +337,9 @@ fn runner_ready(env: &Env, out: &mut Report) {
 /// Two trainers can be on together, so a listing only mentions it. `installing`: the user is asked,
 /// and can switch the other menu off right there.
 fn rivals(info: &ModInfo, env: &Env, installing: bool, out: &mut Report) {
-    if info.category != "menus" {
+    let own = crate::foundation::info(&info.uid).map(|m| m.name);
+    // ViceHook is a loader, and brings a menu of its own.
+    if info.category != "menus" && own.as_deref() != Some("ViceHook") {
         return;
     }
     // An update changes nothing about which menus share the game: both were there before.
@@ -350,7 +352,6 @@ fn rivals(info: &ModInfo, env: &Env, installing: bool, out: &mut Report) {
         .filter(|r| r.info.category == "menus" && r.framework.is_none())
         .map(|r| r.info.name.clone())
         .collect();
-    let own = crate::foundation::info(&info.uid).map(|m| m.name);
     let menus: Vec<crate::foundation::Menu> = env
         .runner
         .map(crate::foundation::active_menus)

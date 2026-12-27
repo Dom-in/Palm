@@ -9,7 +9,9 @@ Where the Modpacks page in Palm publishes to and reads from: a Cloudflare Worker
   The server stores only the key's SHA-256. Whoever has the key owns the modpacks, and nobody else can change them.
   Nobody can restore a lost key, so Palm lets the user copy it (Modpacks, Published by you, Creator key).
 - Every change is a new version of the same modpack. The server works out what changed and keeps all versions.
-- Limits: 10 changes a minute from one address, 200 new modpacks a day in all, 30 modpacks per creator, 100 mods per modpack.
+- Modpacks and mods can be starred: one star per key, and the same key as for publishing, stored as another hash, so the
+  table does not say which creator starred what. Nobody can star their own modpack.
+- Limits: 10 changes and 30 stars a minute from one address, 200 new modpacks a day in all, 30 modpacks per creator, 100 mods per modpack.
 - The Worker does not store who asked for what. The rate limit uses the address and does not keep it.
 
 ## Set it up once

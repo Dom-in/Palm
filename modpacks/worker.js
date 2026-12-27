@@ -6,7 +6,7 @@
 const RUNNERS = ["Vodka", "Shadder", "LMB", "Suspect"];
 const KINDS = ["specific", "custom", "universal"];
 const INTENSITIES = ["light", "moderate", "heavy", "very-heavy"];
-const SORTS = { updated: "p.updated DESC", created: "p.created DESC", mods: "p.mods DESC, p.updated DESC", name: "p.low" };
+const SORTS = { stars: "stars DESC, p.updated DESC", updated: "p.updated DESC", created: "p.created DESC", mods: "p.mods DESC, p.updated DESC", name: "p.low" };
 /** The longest body. */
 const MOST = 200_000;
 const MODS = 100;
@@ -69,8 +69,8 @@ async function creator(request, env) {
   return known;
 }
 
-async function slowly(request, env) {
-  if (env.LIMIT && !(await env.LIMIT.limit({ key: request.headers.get("CF-Connecting-IP") ?? "" })).success) throw new Refused(429, "Too many changes. Try again in a minute.");
+async function slowly(request, limit) {
+  if (limit && !(await limit.limit({ key: request.headers.get("CF-Connecting-IP") ?? "" })).success) throw new Refused(429, "Too many changes. Try again in a minute.");
 }
 
 function link(v) {
@@ -130,7 +130,7 @@ function difference(was, old, now, mods) {
   return { added, removed, changed, info };
 }
 
-const FIELDS = "p.id, p.name, p.about, p.kind, p.runner, p.link, p.intensity, p.version, p.created, p.updated, p.mods, p.programs, p.faces, c.name AS creator";
+const FIELDS = "p.id, p.name, p.about, p.kind, p.runner, p.link, p.intensity, p.version, p.created, p.updated, p.mods, p.programs, p.faces, c.name AS creator, COALESCE((SELECT n FROM counts WHERE target = p.id), 0) AS stars";
 const FROM = "FROM packs p JOIN creators c ON c.id = p.creator";
 const shown = ({ kind, runner, link, mods, faces, ...p }) => ({ ...p, runner: { kind, name: runner, link }, count: mods, faces: JSON.parse(faces) });
 
@@ -189,7 +189,7 @@ async function join(request, name, env) {
 
 async function publish(request, env) {
   let own = await creator(request, env);
-  await slowly(request, env);
+  await slowly(request, env.LIMIT);
   const b = await body(request);
   const [pack, mods] = checked(b.pack);
   const day = new Date(Date.now() - 86_400_000).toISOString();
@@ -221,7 +221,7 @@ async function owned(id, request, env) {
 
 async function update(id, request, env) {
   const was = await owned(id, request, env);
-  await slowly(request, env);
+  await slowly(request, env.LIMIT);
   const b = await body(request);
   const [pack, mods] = checked(b.pack);
   const late = () => new Refused(409, "This modpack was changed from another place in the meantime. Open it again, then make your changes.");
@@ -252,10 +252,48 @@ async function remove(id, url, request, env) {
   const dev = await developer(request, env);
   const was = dev ? await env.DB.prepare("SELECT creator FROM packs WHERE id = ?").bind(id).first() : await owned(id, request, env);
   if (!was) throw new Refused(404, "This modpack is no longer there");
-  const steps = [env.DB.prepare("DELETE FROM packs WHERE id = ?").bind(id), env.DB.prepare("DELETE FROM versions WHERE pack = ?").bind(id)];
+  const steps = [env.DB.prepare("DELETE FROM packs WHERE id = ?").bind(id), env.DB.prepare("DELETE FROM versions WHERE pack = ?").bind(id), env.DB.prepare("DELETE FROM stars WHERE target = ?").bind(id), env.DB.prepare("DELETE FROM counts WHERE target = ?").bind(id)];
   if (dev && url.searchParams.get("block") === "1") steps.push(env.DB.prepare("UPDATE creators SET blocked = 1 WHERE id = ?").bind(was.creator));
   await env.DB.batch(steps);
   return json({ deleted: id });
+}
+
+/** Counts of all mods with a star. Every Palm asks for them, so one answer serves for some minutes. */
+let counted = { at: 0, stars: {} };
+
+async function starred(env) {
+  if (Date.now() - counted.at > (env.COUNTS_FOR ?? 300_000)) {
+    // shortcut: the 5000 most starred mods, page it when more than that have a star.
+    const { results } = await env.DB.prepare("SELECT target, n FROM counts WHERE n > 0 AND target NOT LIKE 'M-%' ORDER BY n DESC LIMIT 5000").all();
+    counted = { at: Date.now(), stars: Object.fromEntries(results.map((r) => [r.target, r.n])) };
+  }
+  return json({ stars: counted.stars });
+}
+
+/** One star per key for a modpack or a mod. A star given or taken back twice changes nothing. */
+async function star(target, on, request, env) {
+  const own = await creator(request, env);
+  await slowly(request, env.STARS);
+  if (/^M-[0-9A-Z]{8}$/.test(target)) {
+    const pack = await env.DB.prepare("SELECT p.creator FROM packs p JOIN creators c ON c.id = p.creator WHERE p.id = ? AND c.blocked = 0").bind(target).first();
+    if (!pack) throw new Refused(404, "This modpack is no longer there");
+    if (on && own?.id === pack.creator) throw new Refused(403, "You cannot star your own modpack");
+  } else if (!/^[a-z0-9]{2,20}:[!-~]{1,200}$/.test(target) || /^(file|link):/.test(target)) throw new Refused(400, "Only a listed mod or a modpack can get a star");
+  // Hashed apart from the creator's key, so the table does not say which creator starred what.
+  const who = await hash(`star ${bearer(request)}`);
+  await env.DB.batch([
+    on ? env.DB.prepare("INSERT INTO stars (target, who) VALUES (?, ?) ON CONFLICT DO NOTHING").bind(target, who) : env.DB.prepare("DELETE FROM stars WHERE target = ? AND who = ?").bind(target, who),
+    env.DB.prepare("INSERT INTO counts (target, n) SELECT ?1, COUNT(*) FROM stars WHERE target = ?1 ON CONFLICT (target) DO UPDATE SET n = excluded.n").bind(target),
+  ]);
+  return json(await env.DB.prepare("SELECT n AS stars FROM counts WHERE target = ?").bind(target).first());
+}
+
+function named(path) {
+  try {
+    return decodeURIComponent(path.slice("/v1/stars/".length));
+  } catch {
+    throw new Refused(400, "Only a listed mod or a modpack can get a star");
+  }
 }
 
 async function answer(request, env) {
@@ -264,6 +302,8 @@ async function answer(request, env) {
   if (path === "/v1/packs" && method === "GET") return list(url, env);
   if (path === "/v1/packs" && method === "POST") return publish(request, env);
   if (path === "/v1/mine" && method === "GET") return mine(request, env);
+  if (path === "/v1/stars" && method === "GET") return starred(env);
+  if (path.startsWith("/v1/stars/") && (method === "PUT" || method === "DELETE")) return star(named(path), method === "PUT", request, env);
   const id = /^\/v1\/packs\/(M-[0-9A-Z]{8})$/.exec(path)?.[1];
   if (id && method === "GET") return one(id, env);
   if (id && method === "PUT") return update(id, request, env);

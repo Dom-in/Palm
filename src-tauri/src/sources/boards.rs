@@ -4,7 +4,7 @@
 //! first pages, until it meets what it knows. The sites' own files are left to the user; a mod
 //! whose page names its GitHub repository is downloaded from there.
 
-use std::{collections::HashSet, sync::LazyLock};
+use std::{collections::{HashMap, HashSet}, sync::LazyLock};
 
 use anyhow::{Result, ensure};
 use futures_util::{StreamExt, TryStreamExt, future::BoxFuture};
@@ -102,12 +102,12 @@ fn text(v: &Value) -> String {
 }
 
 /// The site's own section when it says something, otherwise the author's words.
-fn category(section: &str, words: &str) -> String {
+fn category(section: &str, name: &str, about: &str) -> String {
     let s = section.to_lowercase();
     let has = |w: &str| s.contains(w);
-    match github::category(words) {
+    match github::category(name, about) {
         // Save editors and archive programs.
-        _ if (has("parameter editing") || has("resource tools")) && !words.contains("CarLoader") => super::TOOLS,
+        _ if (has("parameter editing") || has("resource tools")) && !name.contains("CarLoader") => super::TOOLS,
         // Loaders, menus and multiplayer keep their kind: compat and policy use it.
         c @ ("hooks" | "menus" | "multiplayer") => c,
         _ if has("trainer") => "menus",
@@ -128,8 +128,16 @@ fn liberty_at(n: usize) -> String {
 
 fn liberty_read(html: &str) -> (Vec<ModInfo>, usize) {
     static LINKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/files/gta-6/page(\d{1,4})/").unwrap());
+    // The counts stand beside the titles, not in the data block.
+    static COUNT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^(\d+)-[^"]*"[\s\S]*?fa-download1"[^>]*></i>\s*(\d[\d\s.,]*)"#).unwrap());
+    let counts: HashMap<String, u32> = html
+        .split(&format!(r#"class="a_title pjx" href="{LIBERTY_LIST}"#))
+        .skip(1)
+        .filter_map(|b| COUNT.captures(b).map(|c| (format!("{LIBERTY}:{}", &c[1]), c[2].chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0))))
+        .collect();
     let items = json_blocks(html).filter_map(|v| v["hasPart"].as_array().cloned()).flatten();
-    (items.filter_map(|v| liberty_mod(&v)).collect(), last_page(html, &LINKS))
+    let mods = items.filter_map(|v| liberty_mod(&v)).map(|m| ModInfo { downloads: counts.get(&m.uid).copied().unwrap_or(0), ..m });
+    (mods.collect(), last_page(html, &LINKS))
 }
 
 fn liberty_mod(v: &Value) -> Option<ModInfo> {
@@ -154,7 +162,7 @@ fn liberty_mod(v: &Value) -> Option<ModInfo> {
     Some(ModInfo {
         uid: format!("{LIBERTY}:{number}"),
         source: LIBERTY.into(),
-        category: category(&section, &format!("{name} {summary}")),
+        category: category(&section, &name, &summary),
         // The game's own version is often in the name.
         version: VERSION.captures_iter(&name).map(|c| c[1].to_string()).find(|v| v != "1.0.2.1"),
         name,
@@ -204,7 +212,7 @@ fn vice_mod(card: &str) -> Option<ModInfo> {
     Some(ModInfo {
         uid: format!("{VICE}:{slug}"),
         source: VICE.into(),
-        category: category(&section, &format!("{name} {summary}")),
+        category: category(&section, &name, &summary),
         name,
         summary,
         author,
@@ -314,7 +322,9 @@ mod tests {
             r#"<script type="application/ld+json">{{"@type":"CollectionPage","hasPart":[{}]}}</script><a href="/files/gta-6/page2/#files"><a href="/files/gta-6/page60/#files">"#,
             [item(1, "Gloves (1.2.2) &amp; more [GTA 1.0.2.1]", "Skins / New clothes"), item(2, "Sunset", "Various files / Wallpapers"), item(3, "Save editor for PS5", "Mods / Scripts"), item(4, "PS5 controller icons", "Mods / Scripts"), item(5, "RPF Explorer", "Programs / Resource tools"), item(6, "HotReload", "Programs / Script writing"), item(7, "Arabic", "Various files / Translations and localizations")].join(",")
         );
+        let html = html + r#"<a class="a_title pjx" href="https://libertycity.net/files/gta-6/1-x.html">Gloves</a><div class="icons"><i class="fa fa-download1" aria-hidden="true"></i>153</div><a class="a_title pjx" href="https://libertycity.net/files/gta-6/4-x.html">Icons</a>"#;
         let (mods, last) = liberty_read(&html);
+        assert_eq!((mods[0].downloads, mods[1].downloads), (153, 0));
         assert_eq!((mods.iter().map(|m| m.uid.as_str()).collect::<Vec<_>>(), last), (vec!["libertycity:1", "libertycity:4", "libertycity:5", "libertycity:6", "libertycity:7"], 60));
         assert_eq!((mods[0].name.as_str(), mods[0].version.as_deref(), mods[0].category.as_str()), ("Gloves (1.2.2) & more [GTA 1.0.2.1]", Some("1.2.2"), "characters"));
         assert_eq!(mods[0].summary, "This mod adds 237 pairs of gloves");

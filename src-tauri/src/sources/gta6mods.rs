@@ -56,9 +56,14 @@ fn convert(url: &str, html: &str) -> Option<ModInfo> {
     Some(ModInfo {
         uid: format!("{ID}:{}", url.strip_prefix(PAGES)?),
         source: ID.into(),
-        category: match category(&format!("{name} {summary}")) {
-            "fun" if !kind.contains("script") => "other",
-            c => c,
+        category: match (category(&name, &summary), kind.to_lowercase()) {
+            ("fun", k) if k.contains("vehicle") => "vehicles",
+            ("fun", k) if k.contains("audio") => "audio",
+            ("fun", k) if k.contains("graphics") => "graphics",
+            ("fun", k) if k.contains("character") => "characters",
+            ("fun", k) if k.contains("map mod") => "maps",
+            ("fun", k) if !k.contains("script") => "other",
+            (c, _) => c,
         }
         .into(),
         name,
@@ -118,7 +123,7 @@ fn changelog(html: &str) -> Vec<Release> {
                 text = format!("Made for game version {}.\n\n{text}", &b[1]);
             }
             let at = at.captures(e).map(|c| c[1].to_string());
-            Some(Release { tag, notes: text, at, prerelease: false, assets: vec![] })
+            Some(Release { tag, notes: text, at, prerelease: false, ..Default::default() })
         })
         .collect()
 }

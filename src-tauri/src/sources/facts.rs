@@ -41,6 +41,8 @@ pub struct Fact {
     pub said: Vec<Said>,
     /// The `LOOK` its page was read with.
     pub look: u32,
+    /// Downloads of its last ten releases together. `None`: not looked up yet.
+    pub downloads: Option<u32>,
 }
 
 impl Fact {
@@ -48,7 +50,7 @@ impl Fact {
         forge::best(all).is_some_and(|(r, _)| self.bad.as_ref() != Some(&r.tag))
     }
     fn settled(&self) -> bool {
-        self.files == Some(true) || self.files.is_some() && self.setup.is_some()
+        self.downloads.is_some() && (self.files == Some(true) || self.files.is_some() && self.setup.is_some())
     }
 }
 
@@ -73,6 +75,7 @@ pub fn load(path: &Path) -> Facts {
     let shipped: Facts = serde_json::from_str(include_str!("seed.json")).expect("seed.json is checked by a test");
     let mut all = shipped.clone();
     for (uid, mut f) in fsx::read_json::<Facts>(path).unwrap_or_default() {
+        f.downloads = f.downloads.or_else(|| shipped.get(&uid)?.downloads);
         // An older Palm looked in fewer places. What ships now knows more about the same release.
         if let Some(s) = shipped.get(&uid).filter(|s| s.look > f.look) {
             if s.version == f.version {
@@ -138,7 +141,9 @@ pub async fn learn(net: &Net, mods: &[ModInfo], known: &Facts) -> Facts {
         let page_known = recent && old.look == LOOK;
         // Only the page is read again: the answer about files keeps its age.
         let files_known = recent && old.settled();
-        let mut f = Fact { at: if files_known { old.at } else { unix() }, version: m.version.clone(), look: LOOK, ..old };
+        let ask = !files_known && n < LOOKUPS && (m.forge != "github" || net.spare());
+        // What nobody was asked about does not become newer.
+        let mut f = Fact { at: if files_known || page_known && !ask { old.at } else { unix() }, version: m.version.clone(), look: LOOK, ..old };
         if !page_known {
             let readme = forge::readme(net, m).await.ok()?;
             f.vi = names_gta_vi(&readme);
@@ -156,7 +161,6 @@ pub async fn learn(net: &Net, mods: &[ModInfo], known: &Facts) -> Facts {
         if files_known {
             return Some((m.uid.clone(), f));
         }
-        let ask = n < LOOKUPS && (m.forge != "github" || net.spare());
         f.files = match ask {
             true => {
                 let all = forge::releases(net, m, false).await.ok();
@@ -167,6 +171,8 @@ pub async fn learn(net: &Net, mods: &[ModInfo], known: &Facts) -> Facts {
                         f.image = best(net, pictures(&r.notes, m)).await;
                     }
                 }
+                // A host that could not be reached now keeps the count from before.
+                f.downloads = all.as_ref().map(|a| a.iter().map(|r| r.downloads).sum::<u64>().try_into().unwrap_or(u32::MAX)).or(f.downloads);
                 f.setup = all.as_ref().map(|r| !f.usable(r) && r.iter().flat_map(|r| &r.assets).any(|a| crate::policy::is_program(&a.name)));
                 all.map(|r| f.usable(&r))
             }
@@ -383,6 +389,12 @@ mod tests {
         assert_eq!(drawing(br#"<?xml version="1.0"?><svg xmlns="x" viewBox="0 0 1200 300" width="100%">"#), Some((1200.0, 300.0)));
         assert_eq!(drawing(br#"<svg width="88px" height='20'>"#), Some((88.0, 20.0)));
         assert_eq!(drawing(b"\x89PNG"), None);
+    }
+
+    #[test]
+    fn a_fact_without_a_download_count_is_looked_up_once_more() {
+        let f = Fact { files: Some(true), ..Default::default() };
+        assert!(!f.settled() && Fact { downloads: Some(0), ..f }.settled());
     }
 
     /// Brings `seed.json` up to date before a release. PALM_FACTS is a facts.json whose answers about

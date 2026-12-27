@@ -14,7 +14,7 @@ mod portwatch;
 pub mod said;
 mod twins;
 
-use std::sync::LazyLock;
+use std::{collections::HashMap, sync::LazyLock};
 
 use anyhow::Result;
 use futures_util::future::BoxFuture;
@@ -201,12 +201,24 @@ const RUN_BY_HAND: &[&str] = &[
     "github:jimokulou2-ops/gamesub-overlay",
     "github:matotoru/lootgoblintracker",
     "codeberg:schnitzel/schnitzel-garage",
+    "vicemods:gta6-extract",
 ];
+
+/// Mods whose site and words both point to the wrong kind, sorted by hand on 2026-12-27. For new ones, first see
+/// whether a rule below should know them.
+static SORTED: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
+    let kinds: HashMap<String, Vec<String>> = serde_json::from_str(include_str!("sorted.json")).expect("sorted.json");
+    kinds.into_iter().flat_map(|(kind, uids)| uids.into_iter().map(move |uid| (uid, kind.clone()))).collect()
+});
 
 /// Sorts mods the sites only call "scripts" or "other" by what they change, from their own
 /// words. Trainers, loaders, fixes and multiplayer keep their kind: compat and policy use it.
 pub fn genre(m: &mut ModInfo) {
     m.beside = RUN_BY_HAND.contains(&m.uid.as_str());
+    if let Some(kind) = SORTED.get(&m.uid) {
+        m.category.clone_from(kind);
+        return;
+    }
     if let Some(kind) = tool(m) {
         m.category = kind.into();
         // Hot reload is a plugin for mod makers and goes into the game like any mod.
@@ -225,13 +237,19 @@ pub fn genre(m: &mut ModInfo) {
     // A word in the name counts double: one passing mention in the description, such as a
     // Discord status that shows your car, is not what the mod is about.
     let score = |list: &[&str]| 2 * hits(&name, list) + hits(&about, list);
-    let kinds: [(&str, &[&str]); 6] = [
+    let kinds: [(&str, &[&str]); 7] = [
         ("fixes", &["fix", "fixes", "fps", "performance", "crash", "stutter", "bugfix", "optimization", "optimisation"]),
-        ("vehicles", &["vehicle", "vehicles", "car", "cars", "handling", "drift", "bike", "bikes", "motorcycle", "helicopter", "plane", "planes", "boat", "tuning", "livery", "liveries"]),
-        ("characters", &["ped", "peds", "outfit", "outfits", "clothing", "clothes", "shirt", "shirts", "jersey", "character", "skin", "skins", "hair", "tattoo", "tattoos", "player model", "appearance"]),
-        ("audio", &["radio", "sound", "sounds", "audio", "music", "voice", "soundtrack"]),
-        ("maps", &["map", "interior", "interiors", "mlo", "location", "locations", "building", "buildings"]),
-        ("graphics", &["graphics", "visual", "visuals", "reshade", "enb", "lighting", "shader", "shaders", "texture", "textures", "hdr", "weather", "sky", "4k"]),
+        ("vehicles", &["vehicle", "vehicles", "car", "cars", "handling", "drift", "bike", "bikes", "motorcycle", "helicopter", "plane", "planes", "boat", "tuning", "livery", "liveries",
+            "motorcycles", "helicopters", "truck", "trucks", "driving", "garage", "garages", "wheelie", "wheelies", "headlight", "headlights", "exhaust",
+            "speedometer", "speedo", "speedhud", "gearbox", "transmission", "steering wheel", "wheel support", "turn signal", "brake light", "dealership", "dealerships",
+            "bmw", "audi", "porsche", "ferrari", "lamborghini", "bugatti", "mercedes", "volkswagen", "peugeot", "lancia", "opel", "seat leon", "toyota", "honda", "nissan",
+            "yamaha", "suzuki", "ducati", "harley davidson", "royal enfield", "dodge", "chevrolet", "ford", "tesla model"]),
+        ("characters", &["ped", "peds", "outfit", "outfits", "clothing", "clothes", "shirt", "shirts", "jersey", "character", "skin", "skins", "hair", "tattoo", "tattoos", "player model", "appearance",
+            "play as", "playable", "wardrobe", "makeup", "hairstyle", "hairstyles", "stockings", "gloves"]),
+        ("audio", &["radio", "sound", "sounds", "audio", "music", "voice", "soundtrack", "spotify", "podcast", "podcasts", "playlist"]),
+        ("maps", &["map", "interior", "interiors", "mlo", "location", "locations", "building", "buildings", "gps", "safehouse", "safehouses", "map editor"]),
+        ("graphics", &["graphics", "visual", "visuals", "reshade", "enb", "lighting", "shader", "shaders", "texture", "textures", "hdr", "weather", "sky", "4k", "ultrawide", "dlss", "vignette", "snow"]),
+        ("other", &["translation", "localization", "localisation", "subtitle", "subtitles", "rich presence", "discord", "mod manager", "benchmark"]),
     ];
     // The best match wins, the earlier kind on a tie; it needs two points.
     let best = kinds.iter().map(|(kind, w)| (score(w), *kind)).fold((0, ""), |a, b| if b.0 > a.0 { b } else { a });
@@ -291,7 +309,9 @@ mod tests {
         // One passing word in the description is not enough.
         let mut m = ModInfo { category: "fun".into(), name: "GTA VI Rich Presence".into(), summary: "Shows your car and area on Discord".into(), ..Default::default() };
         genre(&mut m);
-        assert_eq!(m.category, "fun");
+        assert_eq!(m.category, "other");
+        assert_eq!(kind("fun", "BMW M5 speedometer"), "vehicles");
+        assert_eq!(kind("other", "German translation"), "other");
         let mut m = ModInfo { category: "fun".into(), name: "Persistent Cars".into(), summary: "Keeps your car where you parked it".into(), ..Default::default() };
         genre(&mut m);
         assert_eq!(m.category, "vehicles");
@@ -312,5 +332,20 @@ mod tests {
         // Kinds other code relies on stay put.
         assert_eq!(kind("menus", "Car spawner trainer"), "menus");
         assert_eq!(kind("graphics", "Car reflections"), "graphics");
+    }
+
+    /// Each hand-sorted mod has one known kind, and it wins over what its words say.
+    #[test]
+    fn the_hand_sorted_list_is_sound() {
+        let kinds: HashMap<String, Vec<String>> = serde_json::from_str(include_str!("sorted.json")).unwrap();
+        let known = ["fun", "graphics", "vehicles", "characters", "audio", "maps", "menus", "hooks", "fixes", "multiplayer", SAVES, TOOLS, "other"];
+        for k in kinds.keys() {
+            assert!(known.contains(&k.as_str()), "{k}");
+        }
+        assert_eq!(SORTED.len(), kinds.values().map(Vec::len).sum::<usize>(), "a mod is listed twice");
+        let (uid, kind) = SORTED.iter().find(|(_, k)| *k == "audio").unwrap();
+        let mut m = ModInfo { uid: uid.clone(), name: "Car handling".into(), category: "fun".into(), ..Default::default() };
+        genre(&mut m);
+        assert_eq!(m.category, *kind);
     }
 }

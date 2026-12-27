@@ -28,6 +28,7 @@ use crate::{
 const SERVER: &str = "https://palm-modpacks.palm-mods.workers.dev";
 const SILENT: &str = "The modpack server is not answering right now. Try again later.";
 const HERE: &str = "modpacks.json";
+const STARRED: &str = "stars.json";
 
 /// PALM_MODPACKS_URL points a debug build at a server on this PC.
 fn server() -> String {
@@ -78,6 +79,7 @@ pub struct Pack {
     count: u32,
     programs: u32,
     faces: Vec<String>,
+    stars: u32,
     /// Only on a pack's own page.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     mods: Vec<PackMod>,
@@ -200,6 +202,19 @@ fn new_key() -> Result<String> {
     let done = unsafe { BCryptGenRandom(std::ptr::null_mut(), b.as_mut_ptr(), b.len() as u32, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
     ensure!(done == 0, "Windows could not make a key");
     Ok(hex::encode(b))
+}
+
+/// The user's key, made when there is none. Kept before it is sent: when the answer gets lost, what was done with it is still the user's.
+fn key(s: &App) -> Result<Auth> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let v = vault(s);
+    if let Some(a) = v.read() {
+        return Ok(a);
+    }
+    let a = Auth { login: NAMELESS.into(), token: new_key()? };
+    v.write(&a)?;
+    Ok(a)
 }
 
 fn key_ok(k: &str) -> bool {
@@ -326,7 +341,7 @@ fn look(s: &App, mut pack: Pack) -> Result<Opened> {
     let steps = pack.mods.iter().map(|m| step(s, m, r.as_ref(), &mine)).collect();
     let left = |uid: &String| !pack.mods.iter().any(|m| m.uid == *uid);
     let leaving = here.iter().flat_map(|h| &h.added).filter(|u| left(u)).filter_map(|u| mine.iter().find(|x| x.info.uid == *u)).map(|x| Leaving { id: x.id.clone(), name: x.info.name.clone() }).collect();
-    let others: Vec<PathBuf> = s.settings().targets.into_iter().map(|t| t.exe).filter(|e| e.is_file()).collect();
+    let others: Vec<PathBuf> = s.settings().targets.into_iter().map(|t| t.exe).filter(|e| runner::there(e)).collect();
     Ok(Opened { mine: creator(s).is_some_and(|n| n == pack.creator), fit: fit(&pack.runner, r.as_ref().map(|r| (r.name.as_str(), r.custom)), &others), steps, here, leaving, pack })
 }
 
@@ -542,16 +557,8 @@ async fn publish(s: &App, draft: &mut Draft, name: String, id: Option<String>, b
         m.name = info.name;
     }
     let v = vault(s);
-    let auth = match v.read() {
-        Some(a) => a,
-        None => {
-            ensure!(id.is_none(), "The creator key is missing");
-            // Kept before it is sent: when the answer gets lost, the pack is still the user's.
-            let a = Auth { login: NAMELESS.into(), token: new_key()? };
-            v.write(&a)?;
-            a
-        }
-    };
+    ensure!(id.is_none() || v.read().is_some(), "The creator key is missing");
+    let auth = key(s)?;
     let pack: Pack = match &id {
         Some(id) => {
             id_ok(id)?;
@@ -591,6 +598,56 @@ pub async fn pack_key(s: Tauri<'_, App>, set: Option<String>) -> Res<String> {
     }
     v.write(&Auth { login: got.name.clone(), token: k }).map_err(text)?;
     Ok(got.name)
+}
+
+// ---- Stars
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Stars {
+    /// How many each mod has.
+    stars: std::collections::HashMap<String, u32>,
+    /// The mods and modpacks the user starred.
+    mine: std::collections::BTreeSet<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Count {
+    stars: u32,
+}
+
+/// What the user starred, at once, also without a connection.
+#[tauri::command(async)]
+pub fn stars_mine(s: Tauri<App>) -> Stars {
+    Stars { mine: fsx::read_json(&s.data.join(STARRED)).unwrap_or_default(), ..Default::default() }
+}
+
+#[tauri::command]
+pub async fn stars(s: Tauri<'_, App>) -> Res<Stars> {
+    let got: Stars = ask(&s, reqwest::Method::GET, "stars", None, None).await.map_err(text)?;
+    Ok(Stars { mine: fsx::read_json(&s.data.join(STARRED)).unwrap_or_default(), ..got })
+}
+
+/// Give a star, or take it back. Returns how many there are now.
+#[tauri::command]
+pub async fn star(s: Tauri<'_, App>, target: String, on: bool) -> Res<u32> {
+    give(&s, &target, on).await.map_err(text)
+}
+
+async fn give(s: &App, target: &str, on: bool) -> Result<u32> {
+    let mut u = reqwest::Url::parse("https://x/")?;
+    // A mod's id may hold a slash, so it goes as one part of the address.
+    u.path_segments_mut().ok().context("Unusual address")?.push(target);
+    let method = if on { reqwest::Method::PUT } else { reqwest::Method::DELETE };
+    let got: Count = ask(s, method, &format!("stars{}", u.path()), Some(&key(s)?.token), None).await?;
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let file = s.data.join(STARRED);
+    let mut mine: std::collections::BTreeSet<String> = fsx::read_json(&file).unwrap_or_default();
+    if on { mine.insert(target.into()) } else { mine.remove(target) };
+    fsx::write_json(&file, &mine)?;
+    Ok(got.stars)
 }
 
 #[derive(Serialize)]
@@ -776,6 +833,10 @@ mod tests {
         let o = look(&s, fetch(&s, &one.id).await.unwrap()).unwrap();
         assert_eq!((o.mine, o.fit.state, o.pack.version, o.pack.history.len(), o.steps[0].act), (true, "none", 2, 2, "install"));
         assert_eq!(o.pack.history[0].changes.info, ["intensity"]);
+        assert_eq!(give(&s, &one.id, true).await.unwrap_err().to_string(), "You cannot star your own modpack");
+        assert_eq!(give(&s, "github:Some-One/mod.name", true).await.unwrap(), 1);
+        assert_eq!(fsx::read_json::<Vec<String>>(&s.data.join(STARRED)).unwrap(), ["github:Some-One/mod.name"]);
+        assert_eq!(give(&s, "github:Some-One/mod.name", false).await.unwrap(), 0);
         let key = vault(&s).read().unwrap().token;
         ask::<Value>(&s, reqwest::Method::DELETE, &format!("packs/{}", one.id), Some(&key), None).await.unwrap();
         assert_eq!(fetch(&s, &one.id).await.unwrap_err().to_string(), GONE);

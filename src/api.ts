@@ -104,8 +104,6 @@ export type Settings = {
   startupNotice: boolean;
   /** "auto" follows the Windows language. */
   language: "auto" | "en" | "de" | "zh";
-  /** The older sidebar and card grid. */
-  classicLayout: boolean;
   /** The runner's new place the user said "later" to. */
   moveSkipped: string | null;
   /** Agents may connect through palm --mcp at all. */
@@ -362,7 +360,9 @@ export type PackMod = { uid: string; name: string; version: string | null; progr
 export type PackDraft = { name: string; about: string; runner: PackRunner; intensity: string; mods: PackMod[] };
 export type PackChange = { version: number; at: string; note: string; changes: { added: string[]; removed: string[]; changed: { name: string; from: string | null; to: string | null }[]; info: string[] } };
 /** `mods` and `history` come only with a pack opened by itself. */
-export type Pack = PackDraft & { id: string; creator: string; version: number; created: string; updated: string; count: number; programs: number; faces: string[]; history: PackChange[] };
+export type Pack = PackDraft & { id: string; creator: string; version: number; created: string; updated: string; count: number; programs: number; faces: string[]; stars: number; history: PackChange[] };
+/** Palm's own stars: how many each mod has, and which mods and modpacks the user starred. */
+export type Stars = { stars: Record<string, number>; mine: string[] };
 export type PackStep = { uid: string; act: "install" | "update" | "have" | "newer" | "kept" | "gone"; have: string | null };
 export type PackOpen = {
   pack: Pack;
@@ -383,6 +383,10 @@ export type Scan = { state: "clean" | "programs" | "later" | "hand" | "gone" | "
 
 export const api = {
   packsList: (q: string, runner: string, intensity: string, sort: string, page: number) => invoke<{ packs: Pack[]; more: boolean; total: number }>("packs_list", { q, runner, intensity, sort, page }),
+  stars: () => invoke<Stars>("stars"),
+  starsMine: () => invoke<Stars>("stars_mine"),
+  /** Give a mod or a modpack a star, or take it back. Returns how many it has now. */
+  star: (target: string, on: boolean) => invoke<number>("star", { target, on }),
   packsMine: () => invoke<{ name: string; packs: Pack[] }>("packs_mine"),
   packsHere: () => invoke<PackFollowed[]>("packs_here"),
   packOpen: (id: string) => invoke<PackOpen>("pack_open", { id }),

@@ -175,7 +175,7 @@ pub fn maybe(current: Option<&Path>, records: &[Record]) -> bool {
     }
     let dir = exe.parent().unwrap_or(exe);
     let mine = tracked(records, dir);
-    (mine > 0 && (!exe.is_file() || is_build(exe))) || (mine == 0 && records.iter().any(|r| !has_runner(&r.runner_dir)))
+    (mine > 0 && (!runner::there(exe) || is_build(exe))) || (mine == 0 && records.iter().any(|r| !has_runner(&r.runner_dir)))
 }
 
 /// The engine Suspect starts now, when an update or the user's choice made it another one than this.
@@ -217,7 +217,7 @@ fn suspect_brings(rel: &Path) -> bool {
 }
 
 fn has_runner(dir: &Path) -> bool {
-    fs::read_dir(dir).into_iter().flatten().flatten().any(|e| runner::kind(&e.path()).is_some() && e.path().is_file())
+    fs::read_dir(dir).into_iter().flatten().flatten().any(|e| runner::kind(&e.path()).is_some() && e.path().is_file()) || runner::there(&dir.join("larp.exe"))
 }
 
 /// The move Palm suggests, if any. `found` are the runners the launchers know; `known` the ones

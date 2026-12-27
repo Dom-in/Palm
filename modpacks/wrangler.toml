@@ -19,3 +19,9 @@ database_id = "4349d08e-77af-4e50-afa9-b4a8a4a6fda1"
 name = "LIMIT"
 namespace_id = "7302"
 simple = { limit = 10, period = 60 }
+
+# At most 30 stars a minute from one address.
+[[ratelimits]]
+name = "STARS"
+namespace_id = "7303"
+simple = { limit = 30, period = 60 }

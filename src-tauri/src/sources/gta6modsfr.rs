@@ -82,7 +82,17 @@ fn category(classes: &[String]) -> &'static str {
         "graphics"
     } else if has("multijoueur") || has("multiplayer") {
         "multiplayer"
-    } else if has("mod_category-scripts") {
+    } else if has("scripts-script-hook") {
+        "hooks"
+    } else if has("divers-sons") || has("armes-son") || has("vehicules-son") {
+        "audio"
+    } else if has("mod_category-vehicules") || has("script-vehicules") || has("mod_category-peintures") {
+        "vehicles"
+    } else if has("mod_category-joueur") {
+        "characters"
+    } else if has("mod_category-maps") {
+        "maps"
+    } else if ["mod_category-scripts", "mod_category-armes", "divers-telephone", "divers-animations"].iter().any(|w| has(w)) {
         "fun"
     } else {
         "other"
@@ -170,7 +180,7 @@ pub fn about_seen(net: &Net, m: &ModInfo) -> Option<String> {
 /// The page names only the newest version.
 pub async fn versions(net: &Net, m: &ModInfo, fresh: bool) -> Result<Vec<Release>> {
     let tag = page(net, m, fresh).await?.version;
-    Ok(tag.map(|tag| Release { tag, notes: String::new(), at: m.updated.clone(), prerelease: false, assets: vec![] }).into_iter().collect())
+    Ok(tag.map(|tag| Release { tag, notes: String::new(), at: m.updated.clone(), prerelease: false, ..Default::default() }).into_iter().collect())
 }
 
 /// A name as letters only, whole and up to its first dash, bar, colon or bracket. "GTA VI" and

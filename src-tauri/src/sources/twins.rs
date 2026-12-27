@@ -119,10 +119,12 @@ pub fn drop(mods: &mut Vec<ModInfo>, mine: &HashSet<String>) {
     }
     for i in 0..mods.len() {
         if let Some(keep) = gone[i] {
-            let (image, pages) = (mods[i].image.clone(), mods[i].pages());
+            let (image, pages, downloads) = (mods[i].image.clone(), mods[i].pages(), mods[i].downloads);
             let m = &mut mods[keep];
             m.spare = m.spare.take().or(image);
             m.also.extend(pages);
+            // Not added up: one site may have taken over the other's count.
+            m.downloads = m.downloads.max(downloads);
         }
     }
     let mut out = gone.iter();
@@ -157,6 +159,9 @@ mod tests {
         ] {
             assert_eq!(left(vec![a.clone(), b]), [a.name]);
         }
+        let mut list = vec![ModInfo { downloads: 9, ..m("portwatch", "ViceMon", "PEVsufferer", "PEVsufferer/ViceMon") }, ModInfo { downloads: 500, ..m("vicemods", "ViceMon", "PEVsufferer", "") }];
+        drop(&mut list, &HashSet::new());
+        assert_eq!(list.iter().map(|m| (m.source.as_str(), m.downloads)).collect::<Vec<_>>(), [("portwatch", 500)], "the larger count stays");
         // The one Palm can download wins, though it comes later.
         assert_eq!(left(vec![m("gta6mods", "The Contractor", "ZazaTsar", ""), m("aviary", "The Contractor by ZazaTsar", "ZazaTsar", "")]), ["The Contractor by ZazaTsar"]);
         // What is installed wins over both.

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Grid2x2, LayoutGrid, Link2, List, type LucideIcon, RefreshCw, Rows3, Search, Shapes, Trophy, X } from "lucide-react";
 import { ago, api, CATEGORIES, SOURCES, type Listed } from "../api";
-import { Art, Button, Category, Empty, Fav, Get, Ghosts, ICONS, isNew, isToday, markSeen, Modal, ModCard, ModRow, ModWide, RunnerPick, shownList, SourceTag, Tabs, useStore, wordNow } from "../ui";
+import { Art, Button, Category, Empty, Fav, Get, Ghosts, ICONS, isNew, isToday, markSeen, Modal, ModCard, ModRow, ModWide, RunnerPick, shownList, SourceTag, StarIt, useStore, wordNow } from "../ui";
 import { en, t, tn, tr } from "../i18n";
 import { said } from "../modtext";
 import { modsOfWeek, weekOf } from "../week";
@@ -12,15 +12,24 @@ const score = (m: Listed) => (m.image ? 8 : 0) + proof(m) + Math.log2(1 + m.star
 export const byFeatured = (a: Listed, b: Listed) => score(b) - score(a);
 
 const liked = (m: Listed) => m.stars + m.likes;
-const SORTS: Record<string, [string, (a: Listed, b: Listed) => number]> = {
+const SORTS: Record<string, [string, (a: Listed, b: Listed, stars: Record<string, number>) => number]> = {
   featured: [en("Featured"), byFeatured],
-  // Only GTA6-Mods.io counts downloads; the rest follow by how liked they are.
+  // Those without a count follow by how liked they are.
   downloads: [en("Most downloaded"), (a, b) => b.downloads - a.downloads || liked(b) - liked(a)],
+  starred: [en("Most stars in Palm"), (a, b, n) => (n[b.uid] ?? 0) - (n[a.uid] ?? 0) || liked(b) - liked(a)],
   popular: [en("Most liked"), (a, b) => liked(b) - liked(a)],
   updated: [en("Recently updated"), (a, b) => (b.updated ?? "").localeCompare(a.updated ?? "")],
   listed: [en("Newest"), (a, b) => (b.listed ?? "").localeCompare(a.listed ?? "")],
   name: [en("Name"), (a, b) => a.name.localeCompare(b.name)],
 };
+/** Palm fetches and installs it by itself; for the others the user presses Download on a website. */
+const oneClick = (m: Listed) => !m.beside && !!(m.repo || m.source === "aviary" || /^https:\/\/github\.com\/[^/]+\/[^/]+/.test(m.repoUrl ?? ""));
+/** Updated within this many days. */
+const WITHIN: [number, string][] = [
+  [0, en("Updated any time")],
+  [7, en("Updated in the last 7 days")],
+  [30, en("Updated in the last 30 days")],
+];
 const group = (c: string) => (c === "unsorted" ? "other" : c);
 /** How Discover lays its mods out. Kept across starts: it is a matter of taste, not of the moment. */
 type View = "rows" | "tiles" | "wide" | "big";
@@ -33,9 +42,9 @@ const VIEWS: [View, string, LucideIcon][] = [
 const VIEW_KEY = "palm.discover.view";
 
 // Kept while the app runs, so going back from a mod lands on the same list.
-const kept = { q: "", cat: "", sort: "listed", works: false, saved: false, fresh: false, today: false, hide: false, list: "", source: "" };
+const kept = { q: "", cat: "", sort: "listed", works: false, saved: false, fresh: false, today: false, hide: false, starred: false, easy: false, clean: false, within: 0, list: "", source: "" };
 /** Open Discover on one filter alone. */
-export const showOnly = (f: "saved" | "fresh") => Object.assign(kept, { q: "", cat: "", works: false, saved: false, fresh: false, today: false, hide: false, list: "", source: "", [f]: true });
+export const showOnly = (f: "saved" | "fresh") => Object.assign(kept, { q: "", cat: "", works: false, saved: false, fresh: false, today: false, hide: false, starred: false, easy: false, clean: false, within: 0, list: "", source: "", [f]: true });
 
 const WEEK_KEY = "palm.discover.week";
 
@@ -91,6 +100,7 @@ function Week({ all }: { all: Listed[] }) {
           </div>
         </div>
         <div className="week-do">
+          <StarIt target={mod.uid} name={mod.name} />
           <Fav mod={mod} />
           <Get mod={mod} />
         </div>
@@ -161,6 +171,10 @@ export function Discover() {
   const [fresh, setFresh] = useState(kept.fresh);
   const [today, setToday] = useState(kept.today);
   const [hide, setHide] = useState(kept.hide);
+  const [starred, setStarred] = useState(kept.starred);
+  const [easy, setEasy] = useState(kept.easy);
+  const [clean, setClean] = useState(kept.clean);
+  const [within, setWithin] = useState(kept.within);
   const lists = s.boot.settings.lists ?? {};
   const [list, setList] = useState(kept.list in lists ? kept.list : "");
   const [adding, setAdding] = useState(false);
@@ -172,7 +186,7 @@ export function Discover() {
   const more = <MoreSites names={s.boot.sources.filter((x) => !used.some(([id]) => id === x.id)).map((x) => x.name)} />;
   const sources = [...used, ...(settings.links.length ? [["link", t(SOURCES.link)]] : [])];
   const [source, setSource] = useState(sources.some(([id]) => id === kept.source) ? kept.source : "");
-  Object.assign(kept, { q, cat, sort, works, saved, fresh, today, hide, list, source });
+  Object.assign(kept, { q, cat, sort, works, saved, fresh, today, hide, starred, easy, clean, within, list, source });
 
   const favs = s.boot.settings.favourites;
   const all = useMemo(() => s.catalogue?.mods ?? [], [s.catalogue]);
@@ -186,11 +200,15 @@ export function Discover() {
       .filter((m) => !fresh || isNew(m))
       .filter((m) => !today || isToday(m))
       .filter((m) => !hide || !here.has(m.uid))
+      .filter((m) => !starred || s.stars.mine.includes(m.uid))
+      .filter((m) => !easy || oneClick(m))
+      .filter((m) => !clean || !(m.program || m.beside))
+      .filter((m) => !within || Date.now() - Date.parse(m.updated ?? "") < within * 86_400_000)
       .filter((m) => !list || (lists[list] ?? []).includes(m.uid))
       .filter((m) => !source || m.source === source)
       .filter((m) => words.every((w) => `${m.name} ${m.summary} ${m.author} ${said(m).name} ${said(m).summary}`.toLowerCase().includes(w)))
-      .sort(SORTS[sort][1]);
-  }, [all, q, sort, works, saved, fresh, today, hide, list, lists, source, favs, s.installed, s.boot.runner?.name]);
+      .sort((a, b) => SORTS[sort][1](a, b, s.stars.stars));
+  }, [all, q, sort, works, saved, fresh, today, hide, starred, easy, clean, within, list, lists, source, favs, s.stars, s.installed, s.boot.runner?.name]);
   const shown = matching.filter((m) => !cat || group(m.category) === cat);
   shownList.uids = shown.map((m) => m.uid);
   useEffect(() => () => void (shownList.uids = []), []);
@@ -203,9 +221,12 @@ export function Discover() {
     [t("New this week"), fresh, setFresh, t("First listed in the last seven days")],
     [known ? t("Works on {runner}", { runner: known }) : t("Works on a supported runner"), works, setWorks, t("Confirmed by testers or by its author")],
     [t("Saved"), saved, setSaved, t("Mods you marked with the heart")],
+    [t("Starred by you"), starred, setStarred, t("Mods you gave a star")],
+    [t("One-click install"), easy, setEasy, t("Palm downloads and installs these by itself. For the others you press Download on a website.")],
+    [t("Without programs"), clean, setClean, t("Leave out mods known to come with a program (.exe)")],
     [t("Hide installed"), hide, setHide, t("Leave out mods you already have")],
   ];
-  const filtered = !!(q || cat || list || source || filters.some((f) => f[1]));
+  const filtered = !!(q || cat || list || source || within || filters.some((f) => f[1]));
   const reset = () => {
     setQ("");
     setCat("");
@@ -214,6 +235,10 @@ export function Discover() {
     setFresh(false);
     setToday(false);
     setHide(false);
+    setStarred(false);
+    setEasy(false);
+    setClean(false);
+    setWithin(0);
     setList("");
     setSource("");
   };
@@ -229,14 +254,12 @@ export function Discover() {
     if (ok) setAdding(false);
   };
 
-  const rail = !s.boot.settings.classicLayout;
-  // Until one is chosen, each layout keeps the view it came with.
   const [picked, setPicked] = useState(localStorage.getItem(VIEW_KEY));
-  const view: View = VIEWS.find(([id]) => id === picked)?.[0] ?? (rail ? "rows" : "tiles");
+  const view: View = VIEWS.find(([id]) => id === picked)?.[0] ?? "rows";
   const count = (c: string) => (c ? matching.filter((m) => group(m.category) === c).length : matching.length);
   const tools = (
     <div className="tools">
-      {rail && <h1 className="ttl">{t("Discover")}</h1>}
+      <h1 className="ttl">{t("Discover")}</h1>
       <label className="search">
         <Search size={19} aria-hidden />
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={all.length ? t("Search {n} GTA VI mods", { n: all.length }) : t("Search GTA VI mods")} aria-label={t("Search mods")} />
@@ -246,7 +269,7 @@ export function Discover() {
           </button>
         )}
       </label>
-      {rail && <RunnerPick />}
+      <RunnerPick />
       <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label={t("Sort by")} title={t("Sort by")}>
         {Object.entries(SORTS).map(([id, [name]]) => (
           <option key={id} value={id}>
@@ -306,12 +329,19 @@ export function Discover() {
           {name}
         </button>
       ))}
+      <select value={within} onChange={(e) => setWithin(Number(e.target.value))} aria-label={t("Last update")} title={t("Last update")}>
+        {WITHIN.map(([days, name]) => (
+          <option key={days} value={days}>
+            {t(name)}
+          </option>
+        ))}
+      </select>
       {filtered && (
         <Button kind="quiet" onClick={reset}>
           {t("Clear filters")}
         </Button>
       )}
-      {rail && <small className="apart">{tn(shown.length, "1 mod", "{n} mods")}</small>}
+      <small className="apart">{tn(shown.length, "1 mod", "{n} mods")}</small>
     </div>
   );
   // Someone who searches or filters is after something else.
@@ -372,40 +402,28 @@ export function Discover() {
 
   return (
     <>
-      {rail ? (
-        <div className="disc">
-          <section className="disc-main">
-            {tools}
-            {best}
-            <div className="cats" role="group" aria-label={t("Type of mod")}>
-              {["", ...cats].map((c) => {
-                const Icon = (c ? ICONS[c] : LayoutGrid) ?? Shapes;
-                return (
-                  <button key={c || "all"} type="button" aria-pressed={cat === c} className={c ? `c-${c}` : ""} onClick={() => setCat(c)}>
-                    <Icon size={17} aria-hidden />
-                    <span>{c ? t(CATEGORIES[c]) : t("All mods")}</span>
-                    <small>{count(c)}</small>
-                  </button>
-                );
-              })}
-            </div>
-            {chips}
-            {more}
-            {notes}
-            {results}
-          </section>
-        </div>
-      ) : (
-        <>
+      <div className="disc">
+        <section className="disc-main">
           {tools}
           {best}
-          <Tabs label={t("Type of mod")} value={cat} onChange={setCat} items={["", ...cats].map((c) => [c, c ? t(CATEGORIES[c]) : t("All"), count(c)])} />
+          <div className="cats" role="group" aria-label={t("Type of mod")}>
+            {["", ...cats].map((c) => {
+              const Icon = (c ? ICONS[c] : LayoutGrid) ?? Shapes;
+              return (
+                <button key={c || "all"} type="button" aria-pressed={cat === c} className={c ? `c-${c}` : ""} onClick={() => setCat(c)}>
+                  <Icon size={17} aria-hidden />
+                  <span>{c ? t(CATEGORIES[c]) : t("All mods")}</span>
+                  <small>{count(c)}</small>
+                </button>
+              );
+            })}
+          </div>
           {chips}
           {more}
           {notes}
           {results}
-        </>
-      )}
+        </section>
+      </div>
       {adding && (
         <Modal
           title={t("Add a mod by link")}

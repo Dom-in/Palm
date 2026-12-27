@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Ban, Car, Check, RotateCw, Save, CircleHelp, Download, Gamepad2, Hammer, Heart, ListPlus, Loader2, type LucideIcon, Map as MapIcon, Palmtree, Plug, Radio, Shapes, Shirt, SlidersHorizontal, Sparkles, Star, ThumbsUp, Trash2, TriangleAlert, Users, Wrench, X } from "lucide-react";
-import { ago, api, CATEGORIES, day, SOURCES, thumb, VICEHOOK, VISE, type Boot, type Catalogue, type Draft, type Finding, type Installed, type Item, type Listed, type ModInfo, type Report, type Updates, type Word } from "./api";
+import { ago, api, CATEGORIES, day, SOURCES, thumb, VICEHOOK, VISE, type Boot, type Catalogue, type Draft, type Finding, type Installed, type Item, type Listed, type ModInfo, type Report, type Stars, type Updates, type Word } from "./api";
 import type { Job, Target } from "./install";
 import type { usePacks } from "./packs";
 import type { AiCase } from "./pages/AskAi";
@@ -38,6 +38,8 @@ export type Store = {
   useRunner: (exe: string) => Promise<void>;
   starting: boolean;
   openMod: (uid: string) => void;
+  stars: Stars;
+  star: (target: string, on: boolean) => Promise<void>;
   /** Show another mod in place of the one open, keeping the way back to the list. */
   stepMod: (uid: string) => void;
   jobs: Record<string, Job>;
@@ -443,6 +445,34 @@ export function Empty({ title, text, children }: { title: string; text: string; 
   );
 }
 
+/** Star a mod or a modpack, for everyone to see. `n`: what the list said, until this PC knows better. */
+export function StarIt({ target, name, n = 0 }: { target: string; name: string; n?: number }) {
+  const s = useStore();
+  const [busy, setBusy] = useState(false);
+  // Files and links of the user's own are on no list others see.
+  if (/^(file|link):/.test(target)) return null;
+  const on = s.stars.mine.includes(target);
+  const count = s.stars.stars[target] ?? n;
+  const label = on ? t("Take back your star for {name}", { name }) : t("Give {name} a star", { name });
+  return (
+    <button
+      type="button"
+      className="star-it"
+      aria-pressed={on}
+      aria-label={`${label}. ${tn(count, "1 star in Palm", "{n} stars in Palm")}`}
+      title={`${label}\n${tn(count, "1 star in Palm", "{n} stars in Palm")}`}
+      disabled={busy}
+      onClick={() => {
+        setBusy(true);
+        void s.star(target, !on).finally(() => setBusy(false));
+      }}
+    >
+      <Star size={16} fill={on ? "currentColor" : "none"} aria-hidden />
+      {count > 0 && short(count)}
+    </button>
+  );
+}
+
 /** Save a mod for later. */
 export function Fav({ mod }: { mod: Pick<ModInfo, "uid" | "name"> }) {
   const s = useStore();
@@ -555,11 +585,10 @@ export function SourceMark({ id }: { id: string }) {
 
 /** Where a mod is listed, as a small icon, with the counts that source gives: stars, likes, downloads. */
 export function SourceTag({ mod }: { mod: Listed }) {
-  const name = t(SOURCES[mod.source] ?? mod.source);
   const counts: [typeof Star, number, string][] = [
     [Star, mod.stars, t("{n} stars on GitHub", { n: mod.stars })],
     [ThumbsUp, mod.likes, t("{n} likes on PortWatch", { n: mod.likes })],
-    [Download, mod.downloads ?? 0, t("{n} downloads on {source}", { n: mod.downloads ?? 0, source: name })],
+    [Download, mod.downloads ?? 0, t("{n} downloads", { n: mod.downloads ?? 0 })],
   ];
   return (
     <span className="src">
@@ -597,6 +626,7 @@ export function ModCard({ mod, full }: { mod: Listed; full?: boolean }) {
           </span>
         )
       )}
+      <StarIt target={mod.uid} name={mod.name} />
       <Fav mod={mod} />
       <Lists mod={mod} />
       <div className="info">
@@ -714,6 +744,7 @@ export function ModWide({ mod }: { mod: Listed }) {
             {mod.author && <small>{t("by {author}", { author: mod.author })}</small>}
           </h3>
           <span className="acts">
+            <StarIt target={mod.uid} name={mod.name} />
             <Lists mod={mod} />
             <Fav mod={mod} />
           </span>
@@ -760,6 +791,7 @@ export function ModRow({ mod }: { mod: Listed }) {
       <span className="when" title={t("Updated")}>
         {mod.updated ? ago(mod.updated) : "–"}
       </span>
+      <StarIt target={mod.uid} name={mod.name} />
       <Fav mod={mod} />
       <Get mod={mod} />
     </article>

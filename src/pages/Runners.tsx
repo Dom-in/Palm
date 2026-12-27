@@ -15,7 +15,7 @@ const KINDS: [name: string, file: RegExp | null, hint: string, test?: boolean][]
   ["Vodka", /[\\/]vodka[^\\/]*\.exe$/i, en("For Vodka's test builds, such as release candidates. Choose vodka.exe in the test build's folder. Its mods stay apart from the stable Vodka's."), true],
   ["Vodka Continued", CONTINUED, en("Choose vodka-continued.exe itself, not its launcher.")],
   ["Shadder", /[\\/]shadder[^\\/]*engine[^\\/]*\.exe$/i, en("Choose the engine exe inside Shadder's engine folder, not Shadder.exe.")],
-  ["LMB", /[\\/]bin[\\/]larp[^\\/]*\.exe$/i, en("larp-more-better. Choose larp-launcher.exe, or larp.exe in the bin folder beside it.")],
+  ["LMB", /[\\/]bin[\\/]larp[^\\/]*\.exe$/i, en("larp-more-better. Choose larp-launcher.exe, or larp.exe.")],
   // Its launcher or its engine: Palm finds the one from the other.
   ["Suspect", /[\\/]victory-suspect[^\\/]*\.exe$/i, en("Victory Suspect. Choose its launcher, VIctory-Suspect-Launcher.exe. Palm then finds the engine by itself and follows its updates.")],
   // The name the app gives a custom mod folder.

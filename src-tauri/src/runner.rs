@@ -110,7 +110,8 @@ pub fn is_runner_name(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     n.ends_with(".exe")
         && (n.starts_with("vodka") || n.starts_with("larp") || is_shadder(&n) || n.starts_with("victory-suspect"))
-        && !["launcher", "setup", "update", "install", "crash"].iter().any(|w| n.contains(w))
+        // LMB's own tools are larp-baker.exe and larp-convert.exe.
+        && !["launcher", "setup", "update", "install", "crash", "baker", "convert"].iter().any(|w| n.contains(w))
 }
 
 /// The version a runner's own folder names.
@@ -220,7 +221,9 @@ fn suspect_version(dir: &Path) -> Option<String> {
 /// chosen by its launcher, which says nothing about where its engine is.
 pub fn picked(exe: PathBuf, local: &Path) -> Result<(PathBuf, Option<PathBuf>)> {
     if !is_suspect_launcher(&exe) {
-        return Ok((exe, None));
+        let known = known_as(exe.clone());
+        ensure!(known == exe || there(&known), NOT_SET_UP);
+        return Ok((known, None));
     }
     ensure!(exe.is_file(), "{} does not exist or cannot be opened", exe.display());
     let engine = suspect_engine(&suspect_root(local)).context("Suspect has no engine yet. Open its launcher once, let it install the engine, then choose it again.")?;
@@ -251,6 +254,29 @@ pub fn lmb_home(dir: &Path) -> Option<PathBuf> {
     let home = dir.parent().filter(|_| dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")))?;
     let there = [LMB_LAUNCHER, "lmb.toml", r"bin\version.json"].iter().any(|f| home.join(f).is_file());
     (there || !dir.is_dir()).then(|| home.to_path_buf())
+}
+
+const NOT_SET_UP: &str = "LMB has not set up the game yet. Open its launcher, finish Native Setup, then choose it again.";
+
+/// Since 0.9 LMB's setup makes one `larp.exe` beside its launcher. Mods still load from `bin`, so Palm knows
+/// that engine as `bin\larp.exe` too, whether or not an older one is still there.
+fn lmb_new(dir: &Path) -> Option<PathBuf> {
+    let home = lmb_home(dir)?;
+    Some(home.join("larp.exe")).filter(|e| e.is_file() && home.join(LMB_LAUNCHER).is_file())
+}
+
+/// The path Palm keeps for a runner: for LMB's launcher and the engine beside it, `bin\larp.exe`.
+pub fn known_as(exe: PathBuf) -> PathBuf {
+    let name = exe.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    match exe.parent() {
+        Some(home) if name == LMB_LAUNCHER || name == "larp.exe" && home.join(LMB_LAUNCHER).is_file() => home.join("bin").join("larp.exe"),
+        _ => exe,
+    }
+}
+
+/// Whether the runner is still there.
+pub fn there(exe: &Path) -> bool {
+    exe.is_file() || kind(exe) == Some(LMB) && exe.parent().and_then(lmb_new).is_some()
 }
 
 /// Whether a file or folder name says it is the build for LMB, which is a larp runner.
@@ -329,7 +355,17 @@ pub fn lmb_config(home: &Path) -> LmbConfig {
 }
 
 fn lmb_version(dir: &Path) -> Option<String> {
-    let json: Value = fsx::read_json(&dir.join("version.json")).ok()?;
+    // The note in `bin` belongs to the older engine and stays behind.
+    lmb_new(dir).and_then(|_| lmb_release(dir)).or_else(|| lmb_noted(&dir.join("version.json")))
+}
+
+/// The version LMB's launcher and its files are from, since 0.9.
+fn lmb_release(dir: &Path) -> Option<String> {
+    lmb_noted(&lmb_home(dir)?.join("release-manifest.json"))
+}
+
+fn lmb_noted(file: &Path) -> Option<String> {
+    let json: Value = fsx::read_json(file).ok()?;
     json["version"].as_str().map(|v| v.trim_start_matches('v').to_string()).filter(|v| !v.is_empty())
 }
 
@@ -362,7 +398,8 @@ pub fn validate_exe(exe: &Path) -> Result<PathBuf> {
         is_runner_name(name),
         "{name} is not a supported runner. Choose Shadder's engine program, larp-launcher.exe or Suspect's launcher."
     );
-    ensure!(exe.is_file(), "{} does not exist or cannot be opened", exe.display());
+    ensure!(there(exe) || !(kind(exe) == Some(LMB) && exe.parent().and_then(lmb_home).is_some_and(|h| h.join(LMB_LAUNCHER).is_file())), NOT_SET_UP);
+    ensure!(there(exe), "{} does not exist or cannot be opened", exe.display());
     let dir = exe.parent().context("Runner has no folder")?;
     ensure!(
         !dir.join(GAME_EXE).exists() || dir.join("SDL3.dll").exists(),
@@ -504,7 +541,9 @@ pub(crate) fn is_running(exe: &Path, any: bool) -> bool {
     );
     let low = |p: &Path| p.to_string_lossy().to_ascii_lowercase();
     let versions = |e: &Path| (kind(e) == Some(SUSPECT)).then(|| e.parent()?.parent().map(low)).flatten();
-    let sibling = |e: &Path| any && versions(e).is_some_and(|v| versions(exe) == Some(v)) || any && e.parent().map(low) == exe.parent().map(low) && e.file_name().is_some_and(|n| is_runner_name(&n.to_string_lossy()));
+    // LMB's engine since 0.9 is one folder above.
+    let above = exe.parent().and_then(lmb_home).map(|h| low(&h.join("larp.exe")));
+    let sibling = |e: &Path| any && above.as_ref() == Some(&low(e)) || any && versions(e).is_some_and(|v| versions(exe) == Some(v)) || any && e.parent().map(low) == exe.parent().map(low) && e.file_name().is_some_and(|n| is_runner_name(&n.to_string_lossy()));
     sys.processes().values().any(|p| p.exe().is_some_and(|e| low(e) == low(exe) || sibling(e)))
 }
 
@@ -582,6 +621,13 @@ pub fn inspect(exe: &Path, extra: Option<&Path>, launcher: Option<&LauncherConfi
     }
     if !native_dirs.iter().any(|d| same_path(d, &default)) {
         native_dirs.push(default.clone());
+    }
+    if home.is_some()
+        && lmb_new(&dir).is_none()
+        && let (Some(new), Some(old)) = (lmb_release(&dir), lmb_version(&dir))
+        && new != old
+    {
+        warnings.push(format!("LMB was updated to {new}, but the game still runs on its {old} engine. Open LMB's launcher and finish Native Setup once."));
     }
     if suspect.is_some() {
         // The last place it looks, another one only when VICTORY_SUSPECT_HOME moved its home.
@@ -965,6 +1011,44 @@ pub mod tests {
         assert!(!bin.join("scripts/disabled").exists());
         // Parked by Palm before it knew LMB
         assert_eq!(toggled_path(&bin.join("scripts/.disabled/s.luau"), Slot::Script, true).unwrap(), bin.join("scripts/s.luau"));
+    }
+
+    #[test]
+    #[ignore = "looks at the LMB in PALM_LMB, changes nothing"]
+    fn reads_a_real_lmb() {
+        let r = inspect(&PathBuf::from(std::env::var("PALM_LMB").unwrap()), None, None).unwrap();
+        println!("{} {:?} {:?} running {} warnings {:?}", r.name, r.version, r.dir, r.running, r.warnings);
+    }
+
+    #[test]
+    fn lmb_keeps_its_place_after_its_setup_moved_the_engine() {
+        let (_t, exe) = lmb_fixture();
+        let bin = exe.parent().unwrap();
+        let home = bin.parent().unwrap();
+        let of = |e: &Path| inspect(e, None, None).unwrap();
+        // The launcher is updated, its setup not run: the older engine still starts.
+        fs::write(home.join("release-manifest.json"), r#"{"version":"0.9.1"}"#).unwrap();
+        let r = of(&exe);
+        assert_eq!(r.version.as_deref(), Some("0.8.1"));
+        assert!(r.warnings.iter().any(|w| w.contains("0.9.1") && w.contains("Native Setup")), "{:?}", r.warnings);
+
+        let new = home.join("larp.exe");
+        fs::write(&new, "MZ").unwrap();
+        let r = of(&exe);
+        assert_eq!((r.version.as_deref(), &r.dir), (Some("0.9.1"), &bin.to_path_buf()));
+        assert!(!r.warnings.iter().any(|w| w.contains("Native Setup")));
+        // Chosen by the launcher or the new engine, and with the old engine gone, it is the same runner.
+        fs::remove_file(&exe).unwrap();
+        fs::remove_file(bin.join("larp-znver5.exe")).unwrap();
+        for e in [home.join(LMB_LAUNCHER), new.clone()] {
+            assert_eq!(picked(e, home).unwrap(), (exe.clone(), None));
+        }
+        assert!(there(&exe));
+        assert_eq!((of(&exe).name, of(&exe).version), (LMB.to_string(), Some("0.9.1".into())));
+        // Before the first setup there is no engine at all.
+        fs::remove_file(&new).unwrap();
+        assert!(!there(&exe) && picked(home.join(LMB_LAUNCHER), home).unwrap_err().to_string().contains("Native Setup"));
+        assert!(!is_runner_name("larp-baker.exe") && !is_runner_name("larp-convert.exe"));
     }
 
     /// A Suspect home after its launcher installed one engine and before the game was ever started.

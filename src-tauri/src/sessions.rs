@@ -59,7 +59,7 @@ pub fn running() -> Option<(PathBuf, u64)> {
         return None;
     }
     let shown = with_windows();
-    games.into_iter().filter(|p| shown.contains(&p.pid().as_u32())).max_by_key(|p| p.start_time()).map(|p| (p.exe().unwrap_or(Path::new("")).to_path_buf(), p.start_time()))
+    games.into_iter().filter(|p| shown.contains(&p.pid().as_u32())).max_by_key(|p| p.start_time()).map(|p| (runner::known_as(p.exe().unwrap_or(Path::new("")).to_path_buf()), p.start_time()))
 }
 
 /// A message box, such as Suspect's question about the driver before the game, or a runner's error. It is not the game.

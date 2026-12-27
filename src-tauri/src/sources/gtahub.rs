@@ -36,7 +36,7 @@ fn convert(r: Repo, source: &str) -> ModInfo {
     ModInfo {
         uid: format!("{ID}:{}", r.full_name.to_lowercase()),
         source: source.into(),
-        category: picked.map_or_else(|| super::github::category(&format!("{} {summary}", r.name)), |p| p.1).into(),
+        category: picked.map_or_else(|| super::github::category(&r.name, &summary), |p| p.1).into(),
         name: r.name.replace(['-', '_'], " "),
         summary,
         author: r.full_name.split('/').next().unwrap_or_default().into(),

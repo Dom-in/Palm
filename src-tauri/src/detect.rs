@@ -43,13 +43,14 @@ impl Found {
         }
     }
     fn runner(&mut self, exe: PathBuf, by: &str) {
+        let exe = runner::known_as(exe);
         if !self.runners.iter().any(|c| runner::same_path(&c.path, &exe))
             && let Ok(r) = runner::inspect(&exe, None, None)
         {
             if r.name == runner::LMB {
                 // One LMB, whichever of its engines for different processors was found first.
                 let main = r.dir.join("larp.exe");
-                if !runner::same_path(&main, &exe) && main.is_file() {
+                if !runner::same_path(&main, &exe) && runner::there(&main) {
                     return self.runner(main, by);
                 }
                 if let Some(game) = r.dir.parent().and_then(|home| runner::lmb_config(home).game) {

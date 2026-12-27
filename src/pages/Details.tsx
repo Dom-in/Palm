@@ -7,7 +7,7 @@ import { byFeatured } from "./Discover";
 import { ModUse } from "./Keys";
 import { said } from "../modtext";
 import { t, tr, translated } from "../i18n";
-import { Art, Button, Category, Empty, Fav, Findings, Get, Link, Lists, ModCard, Modal, Tabs, useStore, verdictLook, verdictText, RunList } from "../ui";
+import { Art, Button, Category, Empty, Fav, StarIt, Findings, Get, Link, Lists, ModCard, Modal, Tabs, useStore, verdictLook, verdictText, RunList } from "../ui";
 
 const RAW: Record<string, (r: string) => string> = {
   github: (r) => `https://raw.githubusercontent.com/${r}/HEAD/`,
@@ -225,6 +225,7 @@ export function Details({ uid, near, onBack }: { uid: string; near: string[] | n
           <p>{said(mod).summary || (told && !repo ? "" : t("The author has not written a summary."))}</p>
           <div className="row">
             <Get mod={mod} big />
+            <StarIt target={mod.uid} name={mod.name} />
             <Fav mod={mod} />
             <Lists mod={mod} />
           </div>

@@ -45,6 +45,35 @@
   --accent: var(--purple);
   --accent-2: var(--pink);
 }
+/* Light enough for the dark text that sits on them. */
+[data-accent="palm"] {
+  --accent: #6fdc8c;
+  --accent-2: #c8e36a;
+}
+[data-accent="gold"] {
+  --accent: #f7c948;
+  --accent-2: #ff9f5a;
+}
+[data-accent="flamingo"] {
+  --accent: #ff9ec4;
+  --accent-2: #ffb79a;
+}
+[data-accent="ember"] {
+  --accent: #ff7d6b;
+  --accent-2: #ffb347;
+}
+[data-accent="mint"] {
+  --accent: #5fe3c0;
+  --accent-2: #74d0ff;
+}
+[data-accent="sky"] {
+  --accent: #7fb6ff;
+  --accent-2: #b7a2ff;
+}
+[data-accent="silver"] {
+  --accent: #d5d9e6;
+  --accent-2: #9fa9c4;
+}
 
 * {
   box-sizing: border-box;
@@ -785,6 +814,17 @@ ul {
   display: flex;
   flex-wrap: wrap;
   gap: 7px;
+}
+.chips select {
+  min-height: 0;
+  padding: 5px 10px;
+  border-radius: 10px;
+  color: var(--soft);
+  font-size: 14px;
+}
+/* A small tile has room for one count, the last: downloads when they are known. */
+.grid:not(.big) .card .src > :not(:last-child):not(:nth-last-child(2)) {
+  display: none;
 }
 main > .tools + .chips {
   margin-top: 12px;
@@ -1652,6 +1692,42 @@ dialog .body > * + * {
   height: 26px;
   padding: 0;
   border: 0;
+}
+/* Stars for everyone to see: a mark and how many there are. */
+.star-it {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--soft);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.star-it:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+.star-it[aria-pressed="true"] {
+  color: var(--yellow);
+}
+.card > .star-it {
+  position: absolute;
+  top: 10px;
+  right: 94px;
+  z-index: 1;
+  background: #0d0b15b8;
+}
+.card > .star-it:not([aria-pressed="true"]) {
+  color: var(--text);
+}
+.card.pack > .star-it {
+  right: 10px;
 }
 .card .fav {
   position: absolute;
@@ -2712,8 +2788,7 @@ nav > button {
 .home > * + * {
   margin-top: 12px;
 }
-/* New layout (default): icon rail, a category column and mods as rows.
-   Everything here is under [data-layout="rail"], so Classic layout keeps the older look. */
+/* The icon rail, a row of categories and mods as rows. */
 .c-vehicles {
   --c: var(--orange);
 }
@@ -2742,7 +2817,7 @@ nav > button {
 .c-unsorted {
   --c: var(--soft);
 }
-[data-layout="rail"].shell {
+.shell {
   grid-template-columns: 68px minmax(0, 1fr);
 }
 nav.rail {
@@ -2958,7 +3033,7 @@ nav.rail > .rail-play:not(:disabled):hover {
 .mhead,
 .mrow {
   display: grid;
-  grid-template-columns: 112px minmax(0, 1fr) 140px 112px 84px 70px 92px 34px 104px;
+  grid-template-columns: 112px minmax(0, 1fr) 140px 112px 84px 70px 92px 52px 34px 104px;
   align-items: center;
   gap: 14px;
 }
@@ -3059,6 +3134,7 @@ nav.rail > .rail-play:not(:disabled):hover {
 .reach.none {
   opacity: 0.5;
 }
+.mrow .star-it,
 .mrow .fav,
 .mrow .get {
   position: relative;
@@ -3084,7 +3160,7 @@ nav.rail > .rail-play:not(:disabled):hover {
 @media (max-width: 1180px) {
   .mhead,
   .mrow {
-    grid-template-columns: 96px minmax(0, 1fr) 120px 108px 62px 34px 100px;
+    grid-template-columns: 96px minmax(0, 1fr) 120px 108px 62px 52px 34px 100px;
   }
   .mhead > :nth-child(5),
   .mhead > :nth-child(7),
@@ -3893,7 +3969,7 @@ nav.rail > .rail-logo b {
   font: 700 25px/1 "Barlow Condensed";
   color: var(--text);
 }
-[data-layout="rail"][data-rail="wide"].shell {
+[data-rail="wide"].shell {
   grid-template-columns: 206px minmax(0, 1fr);
 }
 nav.rail.wide {

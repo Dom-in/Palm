@@ -4,7 +4,7 @@ import { d1, serve } from "../reports/local.mjs";
 import worker from "./worker.js";
 
 const [ANN, BOB, DEV] = ["a".repeat(64), "b".repeat(64), "d".repeat(64)];
-const env = { DB: d1(":memory:", new URL("schema.sql", import.meta.url)), DEV_KEY: DEV };
+const env = { DB: d1(":memory:", new URL("schema.sql", import.meta.url)), DEV_KEY: DEV, COUNTS_FOR: -1 };
 const server = await serve(env, 0, worker);
 const call = async (path, method = "GET", body, key) => {
   const r = await fetch(`http://127.0.0.1:${server.address().port}/v1/${path}`, { method, headers: key ? { Authorization: `Bearer ${key}` } : {}, body: body && JSON.stringify(body) });
@@ -77,9 +77,31 @@ try {
   assert.deepEqual(await names("q=%25"), []);
   assert.deepEqual((await call("mine", "GET", undefined, BOB))[1].packs.length, 2);
 
+  // One star per key, never for one's own pack, and gone with the pack.
+  const star = (target, key, method = "PUT") => call(`stars/${encodeURIComponent(target)}`, method, undefined, key);
+  const CAT = "c".repeat(64);
+  assert.equal(second.stars, 0);
+  assert.deepEqual(await star(id, BOB), [200, { stars: 1 }]);
+  assert.deepEqual(await star(id, BOB), [200, { stars: 1 }], "twice is once");
+  assert.deepEqual(await star(id, CAT), [200, { stars: 2 }], "no creator name is needed");
+  assert.equal((await star(id, ANN))[0], 403);
+  assert.equal((await star(id))[0], 401);
+  assert.equal((await star("M-ZZZZZZZZ", BOB))[0], 404);
+  for (const bad of ["file:mine", "link:x", "nothing", "github:a b"]) assert.equal((await star(bad, BOB))[0], 400, bad);
+  assert.equal((await call("stars/%zz", "PUT", undefined, BOB))[0], 400);
+  assert.equal((await call(`packs/${id}`))[1].stars, 2);
+  assert.deepEqual((await call("packs?sort=stars"))[1].packs.map((p) => p.stars), [2, 0, 0]);
+  await star("github:a/Mod.1", BOB);
+  await star("github:a/Mod.1", ANN);
+  await star("github:a/mod2", ANN);
+  assert.deepEqual(await star("github:a/mod2", ANN, "DELETE"), [200, { stars: 0 }]);
+  assert.deepEqual((await call("stars"))[1], { stars: { "github:a/Mod.1": 2 } }, "mods only");
+  await star(other.id, ANN);
+
   // Taken down by its creator, or by the developer together with the creator.
   assert.equal((await call(`packs/${other.id}`, "DELETE", undefined, BOB))[0], 200);
   assert.equal((await call(`packs/${other.id}`))[0], 404);
+  assert.equal((await env.DB.prepare("SELECT COUNT(*) AS n FROM stars WHERE target = ?").bind(other.id).first()).n, 0);
   assert.equal((await call(`packs/${own.id}?block=1`, "DELETE", undefined, DEV))[0], 200);
   assert.equal((await post(pack({ name: "Again" }), BOB))[0], 403);
   assert.equal((await call("packs/M-nothing"))[0], 404);

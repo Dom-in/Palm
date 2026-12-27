@@ -42,17 +42,20 @@ struct Licence {
 }
 
 /// GitHub has no categories, so the author's own words have to do.
-pub fn category(text: &str) -> &'static str {
-    let t = text.to_lowercase();
+/// Only the kinds other code relies on: `genre` sorts the rest by whole words.
+pub fn category(name: &str, about: &str) -> &'static str {
+    let (name, about) = (name.to_lowercase().replace(['-', '_'], " "), about.to_lowercase());
+    let t = format!("{name} {about}");
     let has = |words: &[&str]| words.iter().any(|w| t.contains(w));
     if has(&["multiplayer", "co-op", "coop"]) {
         "multiplayer"
     } else if has(&["trainer", "mod menu", "mod-menu"]) {
         "menus"
-    } else if has(&["script hook", "scripthook", "mod loader", "framework", "toolkit", "sdk"]) {
+    // Most mods say which loader or SDK they are built with, so only the name makes one a loader.
+    } else if ["script hook", "scripthook", "mod loader", "modloader", "asi loader", "framework", "toolkit", "sdk"].iter().any(|w| name.contains(w))
+        || has(&["mod loader for", "asi loader for", "modding framework"])
+    {
         "hooks"
-    } else if has(&["graphics", "reshade", "hdr", "lighting", "weather", "texture"]) {
-        "graphics"
     } else {
         "fun"
     }
@@ -60,7 +63,7 @@ pub fn category(text: &str) -> &'static str {
 
 pub fn convert(r: Repo, source: &str) -> ModInfo {
     ModInfo {
-        category: category(&format!("{} {}", r.name, r.description.as_deref().unwrap_or_default())).into(),
+        category: category(&r.name, r.description.as_deref().unwrap_or_default()).into(),
         uid: format!("github:{}", r.full_name.to_lowercase()),
         source: source.into(),
         name: r.name.replace(['-', '_'], " "),

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Boxes, Check, CircleHelp, Cpu, Download, ExternalLink, FileWarning, Flag, Globe, KeyRound, Loader2, Pencil, Plus, RefreshCw, Search, ShieldAlert, ShieldCheck, ShieldQuestion, Trash2, Wrench, X } from "lucide-react";
 import { ago, api, day, size, type Pack, type PackFollowed, type PackMod, type PackOpen, type PackProgram, type PackRunner, type Scan } from "../api";
 import { INTENSITY, PACK_RUNNERS, suits, type PackState, type Picks } from "../packs";
-import { Art, Button, Empty, Head, inUse, Link, Modal, Run, RunnerPick, Tabs, useStore } from "../ui";
+import { Art, Button, Empty, Head, inUse, Link, Modal, Run, RunnerPick, StarIt, Tabs, useStore } from "../ui";
 import { en, t, tn, tr } from "../i18n";
 import { Tour, type Stop } from "../Tour";
 import { DRAFT, PackEditor } from "./PackEditor";
@@ -11,6 +11,7 @@ import { DRAFT, PackEditor } from "./PackEditor";
 /** Set once the tour was finished or skipped. */
 const TOURED = "palm.modpacks.tour";
 const SORTS: [string, string][] = [
+  ["stars", en("Most stars")],
   ["updated", en("Recently updated")],
   ["created", en("Newest")],
   ["mods", en("Most mods")],
@@ -30,7 +31,7 @@ const STOPS: Stop[] = [
 /** Stands in while the tour runs and there is no modpack to show. */
 const EXAMPLE: Pack = {
   id: "", name: en("Example modpack"), about: en("This is only an example. Real modpacks look the same."), creator: "Palm", runner: { kind: "universal", name: "", link: "" }, intensity: "moderate",
-  version: 3, created: "2026-12-01T12:00:00Z", updated: "2026-12-20T12:00:00Z", count: 15, programs: 1, faces: [], mods: [], history: [],
+  version: 3, created: "2026-12-01T12:00:00Z", updated: "2026-12-20T12:00:00Z", stars: 12, count: 15, programs: 1, faces: [], mods: [], history: [],
 };
 
 // ---- Marks
@@ -89,6 +90,7 @@ function PackCard({ pack, onOpen, children }: { pack: Pack; onOpen: () => void; 
   return (
     <article className="card pack" data-tour="card">
       <Faces pack={pack} />
+      {pack.id && <StarIt target={pack.id} name={pack.name} n={pack.stars} />}
       <div className="info">
         <div className="pack-marks">
           <ForRunner runner={pack.runner} />
@@ -766,6 +768,7 @@ function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
             <Button kind="main" icon={<Boxes size={16} />} busy={busy || (!!run && !run.over)} disabled={!!waits || settled || (!ready.length && !fresh && !(here === null && !coming.length))} onClick={() => void start()}>
               {run && !run.over ? t("Installing now") : settled ? t("Installed") : fresh ? t("Update to version {n}", { n: pack.version }) : ready.length ? tn(ready.length, "Install 1 mod", "Install {n} mods") : t("Follow its updates")}
             </Button>
+            <StarIt target={id} name={pack.name} n={pack.stars} />
             {o.mine && (
               <Button icon={<Pencil size={15} />} onClick={() => s.setView("modpacks", `edit:${id}`)}>
                 {t("Edit")}

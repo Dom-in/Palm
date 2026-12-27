@@ -18,6 +18,9 @@ pub struct Release {
     pub at: Option<String>,
     pub prerelease: bool,
     pub assets: Vec<Asset>,
+    /// How often its files were downloaded, where the host counts that.
+    #[serde(skip)]
+    pub(crate) downloads: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -130,7 +133,7 @@ fn finish(mut assets: Vec<Asset>) -> Vec<Asset> {
 /// A release another list names with its one file.
 pub(super) fn listed(tag: &str, at: &str, notes: &str, name: &str, url: &str, size: u64, sha256: Option<String>) -> Release {
     let asset = Asset { name: name.into(), url: url.into(), size, sha256, unusable: None, recommended: false, score: 0 };
-    Release { tag: tag.into(), notes: notes.into(), at: Some(at.into()), prerelease: false, assets: finish(vec![asset]) }
+    Release { tag: tag.into(), notes: notes.into(), at: Some(at.into()), prerelease: false, assets: finish(vec![asset]), downloads: 0 }
 }
 
 fn s(v: &Value) -> String {
@@ -203,6 +206,7 @@ fn page_assets(html: &str) -> Vec<Asset> {
 
 fn read_release(r: &Value, gitlab: bool) -> Release {
     let raw = if gitlab { &r["assets"]["links"] } else { &r["assets"] };
+    let downloads = raw.as_array().into_iter().flatten().filter_map(|a| a["download_count"].as_u64()).sum();
     let assets = raw
         .as_array()
         .into_iter()
@@ -223,6 +227,7 @@ fn read_release(r: &Value, gitlab: bool) -> Release {
         at: r["published_at"].as_str().or(r["released_at"].as_str()).map(str::to_owned),
         prerelease: r["prerelease"] == true,
         assets: finish(assets),
+        downloads,
     }
 }
 
@@ -454,6 +459,12 @@ mod tests {
         // No releases there: the reason stays the limit.
         let e = releases(&net, &m("torvalds/linux"), false).await.unwrap_err();
         assert!(e.to_string().starts_with("api.github.com limits"), "{e}");
+    }
+
+    #[test]
+    fn adds_up_the_downloads_of_a_release() {
+        let r = serde_json::json!({"tag_name": "v1", "assets": [{"name": "a.zip", "browser_download_url": "https://x/a.zip", "download_count": 40}, {"name": "a.txt", "download_count": 2}]});
+        assert_eq!(read_release(&r, false).downloads, 42);
     }
 
     #[test]

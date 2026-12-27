@@ -277,7 +277,7 @@ pub fn make(s: &App, draft: Draft, window: &[String]) -> Made {
         "system": {"os": os, "architecture": std::env::consts::ARCH, "memoryMb": memory},
         "game": {"chosen": game.is_some(), "folder": game.as_ref().map(|g| g.0), "error": game.as_ref().and_then(|g| g.1.clone()), "build": s.game_build()},
         "modsFolder": set.mods_dir,
-        "settings": {"language": set.language, "classicLayout": set.classic_layout, "reduceMotion": set.reduce_motion, "autoUpdate": set.auto_update, "sourcesOn": set.sources_on, "sourcesOff": set.sources_off, "saveCopies": set.save_copies, "fetchLoaders": set.fetch_loaders, "loadersByHand": set.loaders_by_hand, "keysInGame": set.keys_in_game, "agentsOn": set.agents_on},
+        "settings": {"language": set.language, "reduceMotion": set.reduce_motion, "autoUpdate": set.auto_update, "sourcesOn": set.sources_on, "sourcesOff": set.sources_off, "saveCopies": set.save_copies, "fetchLoaders": set.fetch_loaders, "loadersByHand": set.loaders_by_hand, "keysInGame": set.keys_in_game, "agentsOn": set.agents_on},
         "installProblems": s.problems(),
         "failedDownloads": failed,
     })));

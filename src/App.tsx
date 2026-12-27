@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ArrowUpCircle, Boxes, Check, CircleHelp, Compass, Cpu, Download, House, Inbox as Tray, Keyboard, Lightbulb, ScrollText, Layers, Minus, Play, Search, Settings as Gear, Square, TriangleAlert, X } from "lucide-react";
-import { api, MOD_FILES, pickLauncher, unread, versionText, type Boot, type Catalogue, type Chat, type Draft, type Installed, type Item, type Mail, type Updates, type Word, VICEHOOK, VISE } from "./api";
+import { Boxes, Check, CircleHelp, Compass, Cpu, Download, House, Inbox as Tray, Keyboard, Lightbulb, ScrollText, Layers, Minus, Play, Search, Settings as Gear, Square, TriangleAlert, X } from "lucide-react";
+import { api, MOD_FILES, pickLauncher, unread, versionText, type Boot, type Catalogue, type Chat, type Draft, type Installed, type Item, type Mail, type Stars, type Updates, type Word, VICEHOOK, VISE } from "./api";
 import { again, useInstaller, type Failed } from "./install";
 import { usePacks } from "./packs";
 import { en, resolve, setLang, t, tn, tr } from "./i18n";
@@ -100,6 +100,7 @@ export function App() {
   const catalogueRef = useRef(catalogue);
   catalogueRef.current = catalogue;
   const [loading, setLoading] = useState(false);
+  const [stars, setStars] = useState<Stars>({ stars: {}, mine: [] });
   const [installed, setInstalled] = useState<Installed[]>([]);
   const [updates, setUpdates] = useState<Updates | null>(null);
   const [items, setItems] = useState<Item[]>([]);
@@ -189,6 +190,21 @@ export function App() {
       setTick((t) => t + 1);
     });
   }, [attempt]);
+
+  useEffect(() => {
+    void api.starsMine().then((own) => setStars((x) => ({ ...x, mine: own.mine })), () => {});
+    // Without an answer the mods simply show no stars.
+    void api.stars().then(setStars, () => {});
+  }, []);
+  const star = useCallback(
+    async (target: string, on: boolean) => {
+      await attempt(async () => {
+        const n = await api.star(target, on);
+        setStars((x) => ({ stars: { ...x.stars, [target]: n }, mine: on ? [...x.mine.filter((m) => m !== target), target] : x.mine.filter((m) => m !== target) }));
+      });
+    },
+    [attempt],
+  );
 
   const refreshCatalogue = useCallback(
     async (fresh: boolean) => {
@@ -482,8 +498,10 @@ export function App() {
           if (await attempt(async () => setBoot(await api.saveSettings({ ...boot.settings, runnerExe: exe })))) await reload();
         },
         starting,
+        stars,
+        star,
       },
-    [views, playGame, starting, boot, catalogue, loading, refreshCatalogue, installed, live, reload, tick, items, page, mod, trail, jobs, install, packs.run, packs.start, toast, attempt],
+    [stars, star, views, playGame, starting, boot, catalogue, loading, refreshCatalogue, installed, live, reload, tick, items, page, mod, trail, jobs, install, packs.run, packs.start, toast, attempt],
   );
   if (store) goTo.current = store.go;
 
@@ -588,7 +606,6 @@ export function App() {
     );
 
   const active = items.filter((i) => i.state === "active" || i.state === "queued").length;
-  const rail = !boot.settings.classicLayout;
   const answers = mail?.chats.reduce((all, c) => all + unread(c), 0) ?? 0;
   const count: Partial<Record<Page, number>> = { downloads: active,
     // Every update that waits: mods, mods kept at their version, and VISE or ViceHook put there by hand.
@@ -627,181 +644,91 @@ export function App() {
       {!boot.settings.onboarded ? (
         <Setup />
       ) : (
-        <div className="shell" data-page={mod ? "details" : page} data-layout={rail ? "rail" : "classic"} data-rail={rail && wide ? "wide" : undefined}>
-          {rail ? (
-            <nav className={wide ? "rail wide" : "rail"} aria-label={t("Main")}>
-              <button
-                type="button"
-                className="rail-logo"
-                aria-expanded={wide}
-                aria-label={wide ? t("Hide the names") : t("Show the names")}
-                title={wide ? t("Hide the names") : t("Show the names")}
-                onClick={() => {
-                  localStorage.setItem("palm.rail", wide ? "" : "wide");
-                  setWide(!wide);
-                }}
-              >
-                <img src={logo} alt="" width={34} height={34} />
-                {wide && <b>Palm</b>}
-              </button>
-              {RAIL.map(([id, name, Icon]) => {
-                const n = count[id];
-                return (
-                  <button key={id} type="button" data-tour={id === "modpacks" ? "tab" : undefined} aria-label={t(name)} title={n ? `${t(name)}: ${waits(id, n)}` : t(name)} aria-current={page === id && !mod ? "page" : undefined} onClick={() => {
-                      if (page !== id || mod) play("nav");
-                      store.go(id);
-                    }}>
-                    <Icon size={21} />
-                    {wide && <span>{t(name)}</span>}
-                    {!!n && <i aria-label={waits(id, n)}>{n}</i>}
-                  </button>
-                );
-              })}
-              <button type="button" aria-label={t("Search")} title={`${t("Search")} (${t("Ctrl K")})`} onClick={() => setFinding(true)}>
-                <Search size={21} />
-                {wide && <span>{t("Search")}</span>}
-              </button>
-              <button type="button" aria-label={t("Key bindings")} title={t("Key bindings")} aria-current={page === "keys" && !mod ? "page" : undefined} onClick={() => {
-                  if (page !== "keys" || mod) play("nav");
-                  store.go("keys");
-                }}>
-                <Keyboard size={21} />
-                {wide && <span>{t("Key bindings")}</span>}
-              </button>
-              <div className="push" />
-              {palmUpdate && !updating && (
-                <button type="button" className="fresh" title={t("Update to {version}", { version: palmUpdate })} aria-label={t("Update to {version}", { version: palmUpdate })} onClick={() => void updatePalm()}>
-                  <Download size={21} />
-                  {wide && <span>{t("Update to {version}", { version: palmUpdate })}</span>}
-                </button>
-              )}
-              {boot.runner && !boot.runner.custom && (
-                <button type="button" className="rail-play" title={playLabel(boot)} aria-label={playLabel(boot)} disabled={starting || boot.runner.running} onClick={store.playGame}>
-                  <Play size={19} fill="currentColor" />
-                  {wide && <span>{playLabel(boot)}</span>}
-                </button>
-              )}
-              {!!mail?.sent.length && (
-                <button type="button" aria-label={t("Inbox")} title={answers ? `${t("Inbox")}: ${tn(answers, "1 new answer", "{n} new answers")}` : t("Inbox")} data-inbox onClick={() => openInbox()}>
-                  <Tray size={21} />
-                  {wide && <span>{t("Inbox")}</span>}
-                  {!!answers && <i aria-label={tn(answers, "1 new answer", "{n} new answers")}>{answers}</i>}
-                </button>
-              )}
-              <button type="button" aria-label={t("Suggest a feature")} title={t("Suggest a feature")} onClick={store.suggest}>
-                <Lightbulb size={21} />
-                {wide && <span>{t("Suggest a feature")}</span>}
-              </button>
-              <button type="button" aria-label={t("FAQ")} title={`${t("FAQ")}: ${t("Help and answers to common questions")}`} aria-current={page === "help" && !mod ? "page" : undefined} onClick={() => {
-                  if (page !== "help" || mod) play("nav");
-                  store.go("help");
-                }}>
-                <CircleHelp size={21} />
-                {wide && <span>{t("FAQ")}</span>}
-              </button>
-              <button type="button" aria-label={t("Release notes")} title={t("Release notes")} onClick={() => setNotes("asked")}>
-                <ScrollText size={21} />
-                {wide && <span>{t("Release notes")}</span>}
-              </button>
-              <button type="button" aria-label={t("Settings")} title={t("Settings")} aria-current={page === "settings" && !mod ? "page" : undefined} onClick={() => {
-                  if (page !== "settings" || mod) play("nav");
-                  store.go("settings");
-                }}>
-                <Gear size={21} />
-                {wide && <span>{t("Settings")}</span>}
-              </button>
-              {status}
-              {wide && <small className="ver">Palm {versionText(boot)}</small>}
-            </nav>
-          ) : (
-          <nav aria-label={t("Main")}>
-            <div className="brand">
+        <div className="shell" data-page={mod ? "details" : page} data-rail={wide ? "wide" : undefined}>
+          <nav className={wide ? "rail wide" : "rail"} aria-label={t("Main")}>
+            <button
+              type="button"
+              className="rail-logo"
+              aria-expanded={wide}
+              aria-label={wide ? t("Hide the names") : t("Show the names")}
+              title={wide ? t("Hide the names") : t("Show the names")}
+              onClick={() => {
+                localStorage.setItem("palm.rail", wide ? "" : "wide");
+                setWide(!wide);
+              }}
+            >
               <img src={logo} alt="" width={34} height={34} />
-              <div>
-                <b>Palm</b>
-                <small aria-live="polite">{boot.runner ? t("Managing {name}", { name: tr(boot.runner.name) }) : t("No runner set")}</small>
-              </div>
-            </div>
-            {NAV.map(([id, name, Icon]) => (
-              <button key={id} type="button" data-tour={id === "modpacks" ? "tab" : undefined} aria-current={page === id ? "page" : undefined} onClick={() => {
-                  if (page !== id || mod) play("nav");
-                  store.go(id);
-                }}>
-                <Icon size={19} />
-                <span>{t(name)}</span>
-                {!!count[id] && <i aria-label={waits(id, count[id]!)}>{count[id]}</i>}
-              </button>
-            ))}
-            <button type="button" onClick={() => setFinding(true)}>
-              <Search size={19} />
-              <span>{t("Search")}</span>
-              <kbd>{t("Ctrl K")}</kbd>
+              {wide && <b>Palm</b>}
             </button>
-            <button type="button" aria-current={page === "keys" && !mod ? "page" : undefined} onClick={() => {
+            {RAIL.map(([id, name, Icon]) => {
+              const n = count[id];
+              return (
+                <button key={id} type="button" data-tour={id === "modpacks" ? "tab" : undefined} aria-label={t(name)} title={n ? `${t(name)}: ${waits(id, n)}` : t(name)} aria-current={page === id && !mod ? "page" : undefined} onClick={() => {
+                    if (page !== id || mod) play("nav");
+                    store.go(id);
+                  }}>
+                  <Icon size={21} />
+                  {wide && <span>{t(name)}</span>}
+                  {!!n && <i aria-label={waits(id, n)}>{n}</i>}
+                </button>
+              );
+            })}
+            <button type="button" aria-label={t("Search")} title={`${t("Search")} (${t("Ctrl K")})`} onClick={() => setFinding(true)}>
+              <Search size={21} />
+              {wide && <span>{t("Search")}</span>}
+            </button>
+            <button type="button" aria-label={t("Key bindings")} title={t("Key bindings")} aria-current={page === "keys" && !mod ? "page" : undefined} onClick={() => {
                 if (page !== "keys" || mod) play("nav");
                 store.go("keys");
               }}>
-              <Keyboard size={19} />
-              <span>{t("Key bindings")}</span>
+              <Keyboard size={21} />
+              {wide && <span>{t("Key bindings")}</span>}
             </button>
             <div className="push" />
             {palmUpdate && !updating && (
-              <button type="button" className="fresh" onClick={() => void updatePalm()}>
-                <Download size={19} />
-                <span>{t("Update to {version}", { version: palmUpdate })}</span>
+              <button type="button" className="fresh" title={t("Update to {version}", { version: palmUpdate })} aria-label={t("Update to {version}", { version: palmUpdate })} onClick={() => void updatePalm()}>
+                <Download size={21} />
+                {wide && <span>{t("Update to {version}", { version: palmUpdate })}</span>}
               </button>
             )}
-            {boot.runner && !boot.runner.custom && (page !== "home" || mod) && (
-              <Button kind="main" icon={<Play size={15} fill="currentColor" />} busy={starting} disabled={boot.runner.running} onClick={store.playGame}>
-                <span>{playLabel(boot)}</span>
-              </Button>
+            {boot.runner && !boot.runner.custom && (
+              <button type="button" className="rail-play" title={playLabel(boot)} aria-label={playLabel(boot)} disabled={starting || boot.runner.running} onClick={store.playGame}>
+                <Play size={19} fill="currentColor" />
+                {wide && <span>{playLabel(boot)}</span>}
+              </button>
             )}
             {!!mail?.sent.length && (
-              <button type="button" data-inbox onClick={() => openInbox()}>
-                <Tray size={19} />
-                <span>{t("Inbox")}</span>
+              <button type="button" aria-label={t("Inbox")} title={answers ? `${t("Inbox")}: ${tn(answers, "1 new answer", "{n} new answers")}` : t("Inbox")} data-inbox onClick={() => openInbox()}>
+                <Tray size={21} />
+                {wide && <span>{t("Inbox")}</span>}
                 {!!answers && <i aria-label={tn(answers, "1 new answer", "{n} new answers")}>{answers}</i>}
               </button>
             )}
-            <button type="button" onClick={store.suggest}>
-              <Lightbulb size={19} />
-              <span>{t("Suggest a feature")}</span>
+            <button type="button" aria-label={t("Suggest a feature")} title={t("Suggest a feature")} onClick={store.suggest}>
+              <Lightbulb size={21} />
+              {wide && <span>{t("Suggest a feature")}</span>}
             </button>
-            <button type="button" title={t("Help and answers to common questions")} aria-current={page === "help" && !mod ? "page" : undefined} onClick={() => {
+            <button type="button" aria-label={t("FAQ")} title={`${t("FAQ")}: ${t("Help and answers to common questions")}`} aria-current={page === "help" && !mod ? "page" : undefined} onClick={() => {
                 if (page !== "help" || mod) play("nav");
                 store.go("help");
               }}>
-              <CircleHelp size={19} />
-              <span>{t("FAQ")}</span>
+              <CircleHelp size={21} />
+              {wide && <span>{t("FAQ")}</span>}
             </button>
-            <button
-              type="button"
-              className={`mine-btn ${count.installed ? "waiting" : ""}`}
-              aria-current={page === "installed" && !mod ? "page" : undefined}
-              title={t("Your installed mods: switch on or off, update, uninstall (Ctrl I)")}
-              onClick={() => {
-                if (page !== "installed" || mod) play("nav");
-                store.go("installed");
-              }}
-            >
-              <Layers size={17} />
-              <span>
-                {t("Your mods")} <small>{installed.length}</small>
-              </span>
-              {!!count.installed && (
-                <i aria-label={tn(count.installed, "1 update waiting", "{n} updates waiting")} title={tn(count.installed, "1 update waiting", "{n} updates waiting")}>
-                  <ArrowUpCircle size={12} aria-hidden /> {count.installed}
-                </i>
-              )}
+            <button type="button" aria-label={t("Release notes")} title={t("Release notes")} onClick={() => setNotes("asked")}>
+              <ScrollText size={21} />
+              {wide && <span>{t("Release notes")}</span>}
             </button>
-            <button type="button" className="notes-btn" onClick={() => setNotes("asked")}>
-              <ScrollText size={17} />
-              <span>{t("Release notes")}</span>
+            <button type="button" aria-label={t("Settings")} title={t("Settings")} aria-current={page === "settings" && !mod ? "page" : undefined} onClick={() => {
+                if (page !== "settings" || mod) play("nav");
+                store.go("settings");
+              }}>
+              <Gear size={21} />
+              {wide && <span>{t("Settings")}</span>}
             </button>
             {status}
-            <small className="ver">Palm {versionText(boot)}</small>
+            {wide && <small className="ver">Palm {versionText(boot)}</small>}
           </nav>
-          )}
           <main ref={main} key={mod ?? page}>
             {mod ? (
               <Details uid={mod} near={near.current[trail.length - 1] ?? null} onBack={() => setTrail((t) => t.slice(0, -1))} />

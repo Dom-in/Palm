@@ -39,3 +39,16 @@ CREATE TABLE IF NOT EXISTS versions (
   mods TEXT NOT NULL, -- JSON
   PRIMARY KEY (pack, version)
 );
+
+-- Who starred which modpack or mod.
+CREATE TABLE IF NOT EXISTS stars (
+  target TEXT NOT NULL, -- a modpack's id or a mod's uid
+  who TEXT NOT NULL, -- SHA-256 of "star " and the key
+  PRIMARY KEY (target, who)
+) WITHOUT ROWID;
+
+-- How many stars each has, so that a list need not count them.
+CREATE TABLE IF NOT EXISTS counts (
+  target TEXT PRIMARY KEY,
+  n INTEGER NOT NULL
+) WITHOUT ROWID;

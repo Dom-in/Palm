@@ -96,8 +96,6 @@ pub struct Settings {
     pub startup_notice: bool,
     /// "auto" follows the Windows language; otherwise "en", "de" or "zh".
     pub language: String,
-    /// The older sidebar and card grid instead of the icon rail and list.
-    pub classic_layout: bool,
     /// AI agents may connect through `palm --mcp` and `--json` at all.
     pub agents_on: bool,
     /// Connected AI agents may install, update, switch and uninstall mods.
@@ -188,7 +186,6 @@ impl Default for Settings {
             seen_vodka: false,
             startup_notice: true,
             language: "auto".into(),
-            classic_layout: false,
             agents_on: false,
             agents_may_change: false,
             loaders_by_hand: true,
@@ -784,7 +781,7 @@ fn boot(s: Tauri<App>) -> Boot {
 /// A runner whose exe is gone while another of its kind works, like Shadder v10 after v11 was set up.
 fn gone_twin<'a>(exe: &Path, all: impl Iterator<Item = &'a PathBuf>) -> bool {
     let kind = runner::kind(exe);
-    !exe.is_file() && kind.is_some() && all.filter(|o| o.is_file()).any(|o| runner::kind(o) == kind)
+    !runner::there(exe) && kind.is_some() && all.filter(|o| runner::there(o)).any(|o| runner::kind(o) == kind)
 }
 
 #[tauri::command(async)]
@@ -909,6 +906,7 @@ async fn gather(s: &App, fresh: bool) -> (Vec<ModInfo>, Vec<SourceState>) {
                         // Its page there may show the picture the repository lacks.
                         Some(o) if o.source != m.source && !m.page.is_empty() && sources::is_mod_site(&m.source) => {
                             o.spare = o.spare.take().or(m.image);
+                            o.downloads = o.downloads.max(m.downloads);
                             o.also.push(m.page);
                         }
                         Some(_) => {}
@@ -945,6 +943,7 @@ pub(crate) async fn catalogue_now(s: &App, fresh: bool) -> Catalogue {
             if let Some(f) = facts.get(&m.uid).filter(|f| f.at > 1) {
                 m.image.clone_from(&f.image);
                 m.said.clone_from(&f.said);
+                m.downloads = m.downloads.max(f.downloads.unwrap_or(0));
             }
         }
     }
@@ -1011,7 +1010,7 @@ async fn verify_listings(s: Tauri<'_, App>) -> Res<bool> {
     if new.is_empty() {
         return Ok(false);
     }
-    let changed = new.iter().any(|(uid, f)| known.get(uid).is_none_or(|o| (o.vi, &o.image, o.files, o.setup, &o.said) != (f.vi, &f.image, f.files, f.setup, &f.said)));
+    let changed = new.iter().any(|(uid, f)| known.get(uid).is_none_or(|o| (o.vi, &o.image, o.files, o.setup, &o.said, o.downloads) != (f.vi, &f.image, f.files, f.setup, &f.said, f.downloads)));
     let mut all = lock(&s.facts);
     all.extend(new);
     fsx::write_json(&s.data.join("facts.json"), &*all).map_err(text)?;
@@ -4038,7 +4037,7 @@ pub fn run() {
             options_list, options_read, options_write, browser_files, palm_notes, notes_seen, vodka_seen, add_target, set_runner_test, forget_target, copy_preview, copy_mods, copy_undo, game_mods, move_preview, move_runner, move_undo, move_keep, share_saves, runner_saves, saves_missing_mods, import_saves,
             github_state, github_sign_in, github_sign_out, github_device_start, github_device_wait, github_device_cancel, ai_context,
             report::report_state, report::report_make, report::report_send, report::report_mail, report::report_answer, report::report_reopen, report::report_seen, report::report_retry, report::report_drop, report::report_save,
-            modpacks::packs_list, modpacks::packs_mine, modpacks::pack_open, modpacks::pack_scan, modpacks::pack_publish, modpacks::pack_delete, modpacks::pack_key, modpacks::packs_here, modpacks::pack_done, modpacks::pack_forget
+            modpacks::packs_list, modpacks::packs_mine, modpacks::pack_open, modpacks::pack_scan, modpacks::pack_publish, modpacks::pack_delete, modpacks::pack_key, modpacks::packs_here, modpacks::pack_done, modpacks::pack_forget, modpacks::stars, modpacks::stars_mine, modpacks::star
         ])
         .run(context)
         .expect("Palm could not start");
