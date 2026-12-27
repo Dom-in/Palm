@@ -442,6 +442,9 @@ impl App {
     pub(crate) fn say(&self, text: &str) {
         say(&self.data, text);
     }
+    pub(crate) fn listed(&self) -> Vec<ModInfo> {
+        lock(&self.catalogue).clone()
+    }
     pub(crate) fn find(&self, uid: &str) -> Result<ModInfo> {
         // A mod whose updates come from another repository, such as a fork, is fetched from there.
         // ponytail: the first record with this uid wins; per-runner sources if one mod gets two.

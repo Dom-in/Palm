@@ -104,7 +104,7 @@ pub struct Plan {
 }
 
 const STREAM: &[&str] = &["zft", "zdr", "ztd", "zcd", "zdd", "zbn", "zmap", "ztyp", "zmt"];
-const PROGRAMS: &[&str] = &["exe", "msi", "bat", "cmd", "ps1", "sh", "py", "vbs", "js", "com", "scr", "reg", "lnk"];
+const PROGRAMS: &[&str] = &["exe", "msi", "bat", "cmd", "ps1", "sh", "py", "vbs", "js", "com", "scr", "reg", "lnk", "vbe", "jse", "wsf", "hta", "jar"];
 /// System libraries a mod might ship as a stand-in loader.
 const PROXIES: &[&str] = &[
     "xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll", "dinput8.dll", "dxgi.dll", "d3d12.dll", "d3d11.dll",
@@ -119,6 +119,11 @@ const SIDE_DIRS: &[&str] = &[
 /// A file named like a system library, in lower case.
 pub fn stand_in(name: &str) -> bool {
     PROXIES.contains(&name) || name.ends_with("_proxy.dll")
+}
+
+/// A script or a stand-in library: left out of every mod, except beside a program the user allowed.
+pub fn left_out(file: &str) -> bool {
+    PROGRAMS.contains(&ext(file).as_str()) || stand_in(&base(file))
 }
 
 fn ext(p: &str) -> String {
@@ -856,7 +861,7 @@ mod tests {
 
     #[test]
     fn proxies_and_programs_are_never_placed() {
-        let p = plan_for(&[("bin/xinput1_4.dll", "MZ"), ("mods/Kerosene.asi", "MZ"), ("mods/Kerosene/update.bat", ""), ("sdl3/SDL3.dll", "MZ")], None);
+        let p = plan_for(&[("bin/xinput1_4.dll", "MZ"), ("mods/Kerosene.asi", "MZ"), ("mods/Kerosene/update.bat", ""), ("mods/Kerosene/a.HTA", ""), ("mods/Kerosene/b.jar", ""), ("sdl3/SDL3.dll", "MZ")], None);
         assert_eq!(rels(&p), ["Native:Kerosene.asi"]);
         assert!(p.skipped.iter().any(|(f, _)| f.ends_with("xinput1_4.dll")));
         assert!(p.skipped.iter().any(|(f, _)| f.ends_with("update.bat")));

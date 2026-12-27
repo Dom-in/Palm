@@ -21,7 +21,7 @@ use crate::{
     peek, plan, policy,
     runner::{self, Runner},
     signin::{Auth, Vault},
-    sources::forge,
+    sources::{self, ModInfo, forge},
 };
 
 /// An address is no secret, and no key belongs here.
@@ -299,10 +299,29 @@ fn all_here(s: &App) -> Vec<Here> {
     fsx::read_json(&s.data.join(HERE)).unwrap_or_default()
 }
 
-fn look(s: &App, pack: Pack) -> Result<Opened> {
+/// A mod that several sites list is one entry in Discover, and which one depends on the sources that are on.
+/// The pack may name another of its entries: take the one that is here.
+fn settle(mods: &mut Vec<PackMod>, installed: &[&ModInfo], listed: &[ModInfo]) {
+    for m in mods.iter_mut() {
+        if installed.iter().any(|i| i.uid == m.uid) {
+            continue;
+        }
+        let same = |i: &&ModInfo| i.pages().iter().any(|p| sources::is_page_of(&m.uid, p));
+        // What is installed first, or the same mod would be offered a second time.
+        let here = installed.iter().copied().find(same);
+        if let Some(i) = here.or_else(|| if listed.iter().any(|i| i.uid == m.uid) { None } else { listed.iter().find(same) }) {
+            m.uid = i.uid.clone();
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    mods.retain(|m| seen.insert(m.uid.clone()));
+}
+
+fn look(s: &App, mut pack: Pack) -> Result<Opened> {
     let r = s.runner()?;
     let records = s.library.load()?;
     let mine: Vec<&Record> = records.iter().filter(|x| r.as_ref().is_some_and(|r| runner::same_path(&x.runner_dir, &r.dir))).collect();
+    settle(&mut pack.mods, &mine.iter().map(|x| &x.info).collect::<Vec<_>>(), &s.listed());
     let here = all_here(s).into_iter().find(|h| h.id == pack.id && r.as_ref().is_some_and(|r| runner::same_path(&h.runner_dir, &r.dir)));
     let steps = pack.mods.iter().map(|m| step(s, m, r.as_ref(), &mine)).collect();
     let left = |uid: &String| !pack.mods.iter().any(|m| m.uid == *uid);
@@ -329,6 +348,8 @@ pub struct Found {
 pub struct Odd {
     file: String,
     why: &'static str,
+    /// Palm does not install it, so it never reaches the user.
+    left_out: bool,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -370,12 +391,14 @@ fn kind(file: &str) -> &'static str {
     }
 }
 
+const HIDES: &str = "Its name hides what kind of file it is. That is a common trick of harmful files.";
+
 /// Files that are unexpected in a mod. By name only: nothing is downloaded yet.
 fn odd(file: &str) -> Option<&'static str> {
     static DISGUISED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\.(?:txt|pdf|docx?|xlsx?|png|jpe?g|gif|mp[34]|zip|rar|asi|dll|ini|json|luau?)[\s_]*\.(?:exe|scr|com|pif|msi|bat|cmd|lnk)$|\s{3,}\.\w+$").unwrap());
     let n = base(file).to_ascii_lowercase();
     if DISGUISED.is_match(&n) || n.chars().any(|c| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')) {
-        return Some("Its name hides what kind of file it is. That is a common trick of harmful files.");
+        return Some(HIDES);
     }
     match n.rsplit_once('.').map(|(_, e)| e).unwrap_or_default() {
         "bat" | "cmd" | "ps1" | "vbs" | "vbe" | "jse" | "wsf" | "hta" | "reg" | "lnk" | "jar" => Some("A script or shortcut Windows can run. Mods rarely need one. Do not open it."),
@@ -405,8 +428,11 @@ fn said(readme: &str, file: &str) -> Option<String> {
 }
 
 fn sorted(files: &[(String, u64)], readme: &str) -> (Vec<Found>, Vec<Odd>) {
-    let programs = files.iter().filter(|(f, _)| policy::is_program(f)).map(|(f, size)| Found { file: f.clone(), size: *size, kind: kind(f), place: place(f, files), said: said(readme, f) }).collect();
-    (programs, files.iter().filter_map(|(f, _)| odd(f).map(|why| Odd { file: f.clone(), why })).collect())
+    let programs: Vec<Found> = files.iter().filter(|(f, _)| policy::is_program(f)).map(|(f, size)| Found { file: f.clone(), size: *size, kind: kind(f), place: place(f, files), said: said(readme, f) }).collect();
+    // An allowed program brings the files around it along, scripts too.
+    let alone = programs.is_empty();
+    let odd = files.iter().filter_map(|(f, _)| odd(f).map(|why| Odd { file: f.clone(), why, left_out: alone && why != HIDES && plan::left_out(f) })).collect();
+    (programs, odd)
 }
 
 /// Look into the very file Palm would download for this mod, without downloading it.
@@ -434,7 +460,8 @@ async fn scan(s: &App, uid: &str, version: Option<&str>) -> Result<Scan> {
     }
     let Some((r, a)) = forge::best(&all) else {
         return Ok(if empty {
-            Scan { state: "later", version: version.map(Into::into).or(info.version.clone()), allowed, ..Default::default() }
+            let why = sources::by_hand(&info.source).then(|| "You download it yourself on its website.".into());
+            Scan { state: "later", why, version: version.map(Into::into).or(info.version.clone()), allowed, ..Default::default() }
         } else {
             Scan { state: "gone", version: version.map(Into::into), allowed, ..Default::default() }
         });
@@ -442,11 +469,18 @@ async fn scan(s: &App, uid: &str, version: Option<&str>) -> Result<Scan> {
     let mut out = Scan { state: "clean", version: Some(r.tag.clone()), size: a.size, sha256: a.sha256.clone(), allowed, ..Default::default() };
     let files = match a.name.to_ascii_lowercase().rsplit_once('.').map(|(_, e)| e.to_owned()).unwrap_or_default().as_str() {
         "zip" => peek::files(&s.net, &a.url).await,
-        "rar" | "7z" => None,
+        "rar" | "7z" => {
+            (out.state, out.why) = ("later", Some("Before the download, Palm can only look into ZIP files.".into()));
+            return Ok(out);
+        }
         _ => Some(vec![(a.name.clone(), a.size)]),
     };
     let Some(files) = files else {
-        out.state = "later";
+        (out.state, out.why) = if peek::answers(&s.net, &a.url).await {
+            ("later", Some("Its server does not let Palm look inside the file.".into()))
+        } else {
+            ("failed", Some("The server with its file does not answer, so the download may fail too.".into()))
+        };
         return Ok(out);
     };
     let readme = if files.iter().any(|(f, _)| policy::is_program(f)) { app::readme_of(s, info.clone()).await.unwrap_or_default() } else { String::new() };
@@ -651,8 +685,34 @@ mod tests {
             ("Readme.txt.exe", "unknown", "beside", None),
         ]);
         assert_eq!(odd.iter().map(|o| o.file.as_str()).collect::<Vec<_>>(), ["docs/run.bat", "Readme.txt.exe", "dinput8.dll", "extra/more.zip"]);
+        assert!(odd.iter().all(|o| !o.left_out), "a program may bring its neighbours along");
+        let plain: Vec<(String, u64)> = ["mods/a.asi", "Install.cmd", "mods/a/xinput1_4.dll", "notes.txt.bat", "more.zip"].iter().map(|f| ((*f).into(), 9)).collect();
+        assert_eq!(sorted(&plain, "").1.iter().map(|o| (o.file.as_str(), o.left_out)).collect::<Vec<_>>(), [("Install.cmd", true), ("mods/a/xinput1_4.dll", true), ("notes.txt.bat", false), ("more.zip", false)]);
         assert_eq!(sorted(&[("Tool.exe".into(), 1)], "").0[0].place, "alone");
         assert!(sorted(&[("mods/a.asi".into(), 1), ("mods/a.ini".into(), 1)], "").1.is_empty());
+    }
+
+    #[test]
+    fn a_mod_is_found_under_its_other_listing() {
+        let info = |uid: &str, also: &[&str]| ModInfo { uid: uid.into(), also: also.iter().map(|a| a.to_string()).collect(), ..Default::default() };
+        let run = |uids: &[&str], installed: &[&ModInfo], listed: &[ModInfo]| {
+            let mut mods: Vec<PackMod> = uids.iter().map(|u| PackMod { uid: u.to_string(), ..Default::default() }).collect();
+            settle(&mut mods, installed, listed);
+            mods.into_iter().map(|m| m.uid).collect::<Vec<_>>()
+        };
+        let faster = info("github:z/faster", &["https://gta6-mods.fr/en/faster-startup/", "https://libertycity.net/files/gta-6/251370-faster-startup.html", "https://vicemods.net/mods/faster"]);
+        let own = info("gta6modsfr:faster-startup", &[]);
+        for uid in ["gta6modsfr:faster-startup", "libertycity:251370", "vicemods:faster"] {
+            assert_eq!(run(&[uid], &[], &[faster.clone()]), ["github:z/faster"]);
+        }
+        for uid in ["gta6modsfr:faster", "gta6modsfr:", "libertycity:25137", "vicemods:faster-startup", "gta6mods:faster-startup", "github:x/y"] {
+            assert_eq!(run(&[uid], &[], &[faster.clone()]), [uid], "another mod");
+        }
+        // As it is listed or installed here it stays, but an installed twin wins over the list.
+        assert_eq!(run(&[&own.uid], &[], &[faster.clone(), own.clone()]), [own.uid.as_str()]);
+        assert_eq!(run(&[&own.uid], &[&own], &[faster.clone()]), [own.uid.as_str()]);
+        assert_eq!(run(&[&own.uid], &[&faster], &[own.clone()]), ["github:z/faster"]);
+        assert_eq!(run(&[&own.uid, "github:z/faster"], &[], &[faster]), ["github:z/faster"], "once");
     }
 
     #[test]

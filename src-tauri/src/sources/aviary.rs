@@ -9,6 +9,7 @@ use super::{Listing, ModInfo, Source, SourceInfo, forge::{self, Release}, gta6mo
 use crate::{net::Net, plan};
 
 pub const ID: &str = "aviary";
+pub(super) const PAGES: &str = "https://aviary.at/mods/";
 const FILE: &str = "https://raw.githubusercontent.com/CrumbleCode/aVIary-registry/published/index.json";
 const TTL: u64 = 6 * 3600;
 
@@ -121,7 +122,7 @@ fn convert(all: &[Entry]) -> Vec<ModInfo> {
             licence: e.license.clone(),
             spare: image.clone(),
             image,
-            page: format!("https://aviary.at/mods/{}/", e.id),
+            page: format!("{PAGES}{}/", e.id),
             repo_url: if own { format!("https://github.com/{repo}") } else { e.homepage.clone() },
             forge: if own { "github".into() } else { String::new() },
             repo,

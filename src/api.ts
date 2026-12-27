@@ -379,7 +379,7 @@ export type PackHere = { id: string; name: string; version: number; runnerDir: s
 export type PackFollowed = PackHere & { latest: number | null; gone: boolean };
 export type PackProgram = { file: string; size: number; kind: "setup" | "runtime" | "updater" | "converter" | "settings" | "launcher" | "unknown"; place: "alone" | "inside" | "beside"; /** The mod author's own words. */ said: string | null };
 /** What a mod's download holds. "later": only known once downloaded. */
-export type Scan = { state: "clean" | "programs" | "later" | "gone" | "failed"; why: string | null; version: string | null; size: number; sha256: string | null; programs: PackProgram[]; odd: { file: string; why: string }[]; allowed: boolean };
+export type Scan = { state: "clean" | "programs" | "later" | "gone" | "failed"; why: string | null; version: string | null; size: number; sha256: string | null; programs: PackProgram[]; odd: { file: string; why: string; /** Palm does not install it. */ left_out: boolean }[]; allowed: boolean };
 
 export const api = {
   packsList: (q: string, runner: string, intensity: string, sort: string, page: number) => invoke<{ packs: Pack[]; more: boolean; total: number }>("packs_list", { q, runner, intensity, sort, page }),

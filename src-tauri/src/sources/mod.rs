@@ -63,7 +63,7 @@ pub struct ModInfo {
 }
 
 impl ModInfo {
-    fn pages(&self) -> Vec<String> {
+    pub fn pages(&self) -> Vec<String> {
         std::iter::once(&self.page).chain(&self.also).cloned().collect()
     }
 }
@@ -156,6 +156,20 @@ pub fn tool(m: &ModInfo) -> Option<&'static str> {
 /// A site with GTA VI mod pages of its own. GitHub search finds any repository, and a pasted link anything.
 pub fn is_mod_site(id: &str) -> bool {
     ["portwatch", "gta6mods", "gta6modsfr", aviary::ID, boards::LIBERTY, boards::VICE].contains(&id)
+}
+
+/// Whether `page` is where the site lists the mod with this uid. For sites whose uids are not a repository.
+pub fn is_page_of(uid: &str, page: &str) -> bool {
+    let Some((id, name)) = uid.split_once(':').filter(|(_, n)| !n.is_empty()) else { return false };
+    match id {
+        gta6mods::ID => page.strip_prefix(gta6mods::PAGES) == Some(name),
+        gta6modsfr::ID => page.strip_prefix(gta6modsfr::PAGES).and_then(|p| p.strip_suffix('/')) == Some(name),
+        aviary::ID => page.strip_prefix(aviary::PAGES).and_then(|p| p.strip_suffix('/')) == Some(name),
+        // Its addresses go on with the mod's name, which can change.
+        boards::LIBERTY => page.strip_prefix(boards::LIBERTY_LIST).and_then(|p| p.split_once('-')).is_some_and(|(n, _)| n == name),
+        boards::VICE => page.strip_prefix(boards::VICE_LIST).and_then(|p| p.strip_prefix('/')) == Some(name),
+        _ => false,
+    }
 }
 
 /// Lists its mods without a repository; only a person may download the files there.

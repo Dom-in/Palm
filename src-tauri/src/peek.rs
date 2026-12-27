@@ -34,6 +34,11 @@ pub async fn files(net: &Net, url: &str) -> Option<Vec<(String, u64)>> {
     .ok()?
 }
 
+/// Whether the server with the file can be reached at all.
+pub async fn answers(net: &Net, url: &str) -> bool {
+    tokio::time::timeout(Duration::from_secs(10), net.client.get(url).header("Range", "bytes=0-0").send()).await.is_ok_and(|r| r.is_ok_and(|r| r.status().is_success()))
+}
+
 async fn part(net: &Net, url: &str, range: &str) -> Option<Vec<u8>> {
     let r = net.client.get(url).header("Range", range).send().await.ok()?;
     // Any other answer is the whole file, which is not read here.

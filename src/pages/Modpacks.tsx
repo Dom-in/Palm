@@ -670,6 +670,8 @@ function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
 
   // Every mod is looked into before anything is installed, whatever the creator said about it. Again for another runner or version.
   const version = o?.pack.version;
+  // Which entry stands for a mod can change once the mod lists are read.
+  const uids = o?.pack.mods.map((m) => m.uid).join(" ");
   useEffect(() => {
     if (!o) return;
     let off = false;
@@ -677,7 +679,7 @@ function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
     setPicks({});
     for (const m of o.pack.mods) void api.packScan(m.uid, m.version).then((x) => off || setScans((all) => ({ ...all, [m.uid]: x })));
     return () => void (off = true);
-  }, [version, runner, again]);
+  }, [version, uids, runner, again]);
 
   const run = s.packs.run?.id === id ? s.packs.run : null;
   const others = !!s.packs.run && !s.packs.run.over;
@@ -696,7 +698,9 @@ function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
   const coming = pack.mods.filter((m) => ["install", "update"].includes(act.get(m.uid)?.act ?? ""));
   const checked = pack.mods.filter((m) => scans[m.uid]);
   const risky = pack.mods.filter((m) => scans[m.uid]?.programs.length);
-  const odd = pack.mods.flatMap((m) => scans[m.uid]?.odd.map((x) => ({ ...x, mod: m.name })) ?? []);
+  const strange = pack.mods.flatMap((m) => scans[m.uid]?.odd.map((x) => ({ ...x, mod: m.name })) ?? []);
+  const odd = strange.filter((x) => !x.left_out);
+  const leftOut = strange.filter((x) => x.left_out);
   const later = pack.mods.filter((m) => ["later", "failed"].includes(scans[m.uid]?.state ?? ""));
   const pickOf = (uid: string) => picks[uid] ?? (scans[uid]?.allowed ? "allow" : null);
   const open = coming.filter((m) => scans[m.uid]?.programs.length && !pickOf(m.uid));
@@ -724,6 +728,8 @@ function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
     setBusy(false);
     if (!now) return;
     if (now.pack.version !== pack.version) return s.toast(t("Its creator just published version {n}. Look through it, then install it.", { n: now.pack.version }));
+    // Those are looked into first; the page does so by itself.
+    if (now.pack.mods.some((m) => !scans[m.uid])) return;
     if (now.fit.state !== o.fit.state || now.fit.runner !== o.fit.runner) return s.toast(t("The runner does not fit."), true);
     const all: Picks = {
       allow: coming.filter((m) => scans[m.uid]?.programs.length && pickOf(m.uid) === "allow").map((m) => m.uid),
@@ -794,7 +800,7 @@ function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
             <Loader2 size={15} className="spin" aria-hidden /> {t("Palm checks the mods: {n} of {total}", { n: checked.length, total: pack.mods.length })}
           </p>
         ) : (
-          !risky.length && !odd.length && !later.length && (
+          !risky.length && !strange.length && !later.length && (
             <div className="note good">
               <p>
                 <ShieldCheck size={16} aria-hidden /> {t("No programs and no unexpected files found. Windows Security scans each download too.")}
@@ -839,6 +845,19 @@ function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
               ))}
             </ul>
           </div>
+        )}
+        {leftOut.length > 0 && (
+          <details className="pack-odd">
+            <summary>{tn(leftOut.length, "Palm leaves 1 file out", "Palm leaves {n} files out")}</summary>
+            <p className="soft">{t("Scripts, and files that would replace a Windows library. Many mods bring them for installing by hand. Palm does not install or run them.")}</p>
+            <ul>
+              {leftOut.map((x) => (
+                <li key={x.mod + x.file}>
+                  <code className="path">{x.file}</code> <small>{x.mod}</small>
+                </li>
+              ))}
+            </ul>
+          </details>
         )}
       </section>
 
