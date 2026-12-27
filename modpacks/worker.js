@@ -288,6 +288,25 @@ async function star(target, on, request, env) {
   return json(await env.DB.prepare("SELECT n AS stars FROM counts WHERE target = ?").bind(target).first());
 }
 
+/** Palm gives a sign every 10 minutes while it is open. */
+const HERE_FOR = 12 * 60_000;
+let open = { at: 0, n: 0 };
+
+/** This Palm is open. Answers how many are. */
+async function here(request, env) {
+  const who = bearer(request);
+  if (!/^[0-9a-f]{64}$/.test(who)) throw new Refused(401, "The number of this start is missing");
+  await slowly(request, env.HERE);
+  const now = Date.now();
+  // shortcut: a request and a write per open Palm every 10 minutes, good for about 600 open all day on the free plan. Give signs less often above that.
+  await env.DB.prepare("INSERT INTO here (who, at) VALUES (?, ?) ON CONFLICT (who) DO UPDATE SET at = excluded.at").bind(who, now).run();
+  if (now - open.at > (env.COUNTS_FOR ?? 60_000)) {
+    await env.DB.prepare("DELETE FROM here WHERE at < ?").bind(now - HERE_FOR).run();
+    open = { at: now, n: (await env.DB.prepare("SELECT COUNT(*) AS n FROM here").first()).n };
+  }
+  return json({ active: Math.max(1, open.n) });
+}
+
 function named(path) {
   try {
     return decodeURIComponent(path.slice("/v1/stars/".length));
@@ -303,6 +322,7 @@ async function answer(request, env) {
   if (path === "/v1/packs" && method === "POST") return publish(request, env);
   if (path === "/v1/mine" && method === "GET") return mine(request, env);
   if (path === "/v1/stars" && method === "GET") return starred(env);
+  if (path === "/v1/here" && method === "PUT") return here(request, env);
   if (path.startsWith("/v1/stars/") && (method === "PUT" || method === "DELETE")) return star(named(path), method === "PUT", request, env);
   const id = /^\/v1\/packs\/(M-[0-9A-Z]{8})$/.exec(path)?.[1];
   if (id && method === "GET") return one(id, env);

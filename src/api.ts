@@ -385,6 +385,8 @@ export type Scan = { state: "clean" | "programs" | "later" | "hand" | "gone" | "
 
 export const api = {
   packsList: (q: string, runner: string, intensity: string, sort: string, page: number) => invoke<{ packs: Pack[]; more: boolean; total: number }>("packs_list", { q, runner, intensity, sort, page }),
+  /** Says that this Palm is open. Returns how many are. */
+  active: () => invoke<number>("active"),
   stars: () => invoke<Stars>("stars"),
   starsMine: () => invoke<Stars>("stars_mine"),
   /** Give a mod or a modpack a star, or take it back. Returns how many it has now. */

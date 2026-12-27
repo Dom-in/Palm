@@ -98,6 +98,17 @@ try {
   assert.deepEqual((await call("stars"))[1], { stars: { "github:a/Mod.1": 2 } }, "mods only");
   await star(other.id, ANN);
 
+  // Open Palms: each counts once, until it has given no sign for a while.
+  const here = (key) => call("here", "PUT", undefined, key);
+  assert.deepEqual(await here(ANN), [200, { active: 1 }]);
+  assert.deepEqual(await here(ANN), [200, { active: 1 }], "twice is once");
+  assert.deepEqual(await here(BOB), [200, { active: 2 }]);
+  await env.DB.prepare("UPDATE here SET at = at - 780000 WHERE who = ?").bind(ANN).run();
+  assert.deepEqual(await here(BOB), [200, { active: 1 }], "closed");
+  assert.equal((await env.DB.prepare("SELECT COUNT(*) AS n FROM here").first()).n, 1);
+  assert.equal((await here())[0], 401);
+  assert.equal((await here("x"))[0], 401);
+
   // Taken down by its creator, or by the developer together with the creator.
   assert.equal((await call(`packs/${other.id}`, "DELETE", undefined, BOB))[0], 200);
   assert.equal((await call(`packs/${other.id}`))[0], 404);

@@ -11,6 +11,8 @@ Where the Modpacks page in Palm publishes to and reads from: a Cloudflare Worker
 - Every change is a new version of the same modpack. The server works out what changed and keeps all versions.
 - Modpacks and mods can be starred: one star per key, and the same key as for publishing, stored as another hash, so the
   table does not say which creator starred what. Nobody can star their own modpack.
+- While Palm is open, it says so every 10 minutes with a random number made at that start. The server counts those of the last
+  12 minutes and deletes older ones.
 - Limits: 10 changes and 30 stars a minute from one address, 200 new modpacks a day in all, 30 modpacks per creator, 100 mods per modpack.
 - The Worker does not store who asked for what. The rate limit uses the address and does not keep it.
 

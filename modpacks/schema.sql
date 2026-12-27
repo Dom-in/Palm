@@ -47,6 +47,12 @@ CREATE TABLE IF NOT EXISTS stars (
   PRIMARY KEY (target, who)
 ) WITHOUT ROWID;
 
+-- Which Palms are open. The number is made up anew at every start of Palm, and a row is gone minutes after its last sign.
+CREATE TABLE IF NOT EXISTS here (
+  who TEXT PRIMARY KEY,
+  at INTEGER NOT NULL
+) WITHOUT ROWID;
+
 -- How many stars each has, so that a list need not count them.
 CREATE TABLE IF NOT EXISTS counts (
   target TEXT PRIMARY KEY,

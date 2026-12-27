@@ -25,3 +25,9 @@ simple = { limit = 10, period = 60 }
 name = "STARS"
 namespace_id = "7303"
 simple = { limit = 30, period = 60 }
+
+# At most 5 signs a minute from one address that Palm is open.
+[[ratelimits]]
+name = "HERE"
+namespace_id = "7304"
+simple = { limit = 5, period = 60 }

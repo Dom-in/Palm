@@ -229,7 +229,7 @@ When an install runs into a problem, "Ask an AI" prepares a request with what yo
 
 How the inbox works and how to set one up is in [reports/README.md](reports/README.md).
 
-**Modpacks** asks Palm's modpack server for the list when you open the page. When you publish, only the list of mods, your texts and the creator name you choose are sent, never mod files. When Palm starts, it asks the same server how many stars the mods have. When you star a mod or a modpack, Palm sends which one, with a random key made on your PC, so each person counts once. How the server works is in [modpacks/README.md](modpacks/README.md).
+**Modpacks** asks Palm's modpack server for the list when you open the page. When you publish, only the list of mods, your texts and the creator name you choose are sent, never mod files. When Palm starts, it asks the same server how many stars the mods have. While it is open, it tells that server so every ten minutes, for the number of active people beside its name. It goes by a random number that is new at every start and never saved, and the server deletes it minutes after Palm closes. When you star a mod or a modpack, Palm sends which one, with a random key made on your PC, so each person counts once. How the server works is in [modpacks/README.md](modpacks/README.md).
 
 </details>
 

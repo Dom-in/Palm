@@ -200,6 +200,19 @@ button:disabled {
   line-height: 34px;
   color: var(--soft);
 }
+.titlebar small {
+  margin-left: 12px;
+  font-size: 12px;
+}
+.titlebar small::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--green);
+}
 .titlebar button {
   width: 46px;
   border: 0;

@@ -67,11 +67,18 @@ const RAIL: [Page, string, typeof House][] = [
   ["runners", en("Runners"), Cpu],
 ];
 
-function Titlebar() {
+function Titlebar({ active }: { active: number }) {
   const w = getCurrentWindow();
   return (
     <div className="titlebar" data-tauri-drag-region>
-      <span data-tauri-drag-region>Palm</span>
+      <span data-tauri-drag-region>
+        Palm
+        {active > 0 && (
+          <small data-tauri-drag-region title={t("People who have Palm open right now")}>
+            {tn(active, "1 active now", "{n} active now")}
+          </small>
+        )}
+      </span>
       <button type="button" aria-label={t("Minimise")} onClick={() => void w.minimize()}>
         <Minus size={15} />
       </button>
@@ -100,6 +107,7 @@ export function App() {
   const catalogueRef = useRef(catalogue);
   catalogueRef.current = catalogue;
   const [loading, setLoading] = useState(false);
+  const [open, setOpen] = useState(0);
   const [stars, setStars] = useState<Stars>({ stars: {}, mine: [] });
   const [installed, setInstalled] = useState<Installed[]>([]);
   const [updates, setUpdates] = useState<Updates | null>(null);
@@ -195,6 +203,13 @@ export function App() {
     void api.starsMine().then((own) => setStars((x) => ({ ...x, mine: own.mine })), () => {});
     // Without an answer the mods simply show no stars.
     void api.stars().then(setStars, () => {});
+  }, []);
+  useEffect(() => {
+    // Without an answer no number is shown, rather than an old one.
+    const sign = () => void api.active().then(setOpen, () => setOpen(0));
+    sign();
+    const every = setInterval(sign, 600_000);
+    return () => clearInterval(every);
   }, []);
   const star = useCallback(
     async (target: string, on: boolean) => {
@@ -584,7 +599,7 @@ export function App() {
   if (fatal)
     return (
       <>
-        <Titlebar />
+        <Titlebar active={open} />
         <div className="fatal" role="alert">
           <img src={logo} alt="" width={64} height={64} />
           <p>{t("Palm could not start: {why}", { why: tr(fatal) })}</p>
@@ -601,7 +616,7 @@ export function App() {
     return (
       <>
         <Splash stage={stage} />
-        <Titlebar />
+        <Titlebar active={open} />
       </>
     );
 
@@ -640,7 +655,7 @@ export function App() {
     <Splash stage={stage} />
     <Ctx.Provider value={store}>
       <DeckKeeper />
-      <Titlebar />
+      <Titlebar active={open} />
       {!boot.settings.onboarded ? (
         <Setup />
       ) : (
