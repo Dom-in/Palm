@@ -22,7 +22,7 @@ pub fn ending(width: u32) -> String {
 }
 
 /// A picture that is narrow enough already is only packed anew above this many bytes.
-const LIGHT: usize = 150 << 10;
+pub const LIGHT: usize = 150 << 10;
 
 /// Does it move? Only those kinds a browser plays.
 pub fn moves(b: &[u8]) -> bool {

@@ -30,6 +30,7 @@ use crate::{
     pe, places, play, policy, relocate, report, runnerkeys,
     runner::{self, FoundMod, Runner},
     saves, sessions,
+    hunt::{self, Hunt, Step},
     sets::{self, Sets},
     signin,
     transfer,
@@ -3100,6 +3101,7 @@ pub struct SetInfo {
     name: String,
     /// What is on right now is exactly this set.
     active: bool,
+    mods: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -3139,15 +3141,15 @@ fn mod_sets(s: Tauri<App>) -> Res<ModSets> {
         let mine = |x: &sets::Set| r.as_ref().is_some_and(|r| sets::belongs(r, x));
         Ok(ModSets {
             paused: all.before.as_ref().is_some_and(mine),
-            sets: all.sets.iter().filter(|(_, x)| mine(x)).map(|(n, x)| SetInfo { name: n.clone(), active: is(x) }).collect(),
+            sets: all.sets.iter().filter(|(_, x)| mine(x)).map(|(n, x)| SetInfo { name: n.clone(), active: is(x), mods: r.as_ref().and_then(|r| sets::names(r, &records, x).ok()).unwrap_or_default() }).collect(),
         })
     })()
     .map_err(text)
 }
 
-/// `save`, `use` or `delete` the named set; `off` turns everything off and `back` undoes that.
+/// `save`, `use`, `delete` or `rename` (to `to`) the named set; `off` turns everything off and `back` undoes that.
 #[tauri::command]
-async fn set_action(app: AppHandle, action: String, name: String) -> Res<()> {
+async fn set_action(app: AppHandle, action: String, name: String, to: Option<String>) -> Res<()> {
     work(app, "Changing mod sets", move |s| {
         let mut all: Sets = fsx::read_json(&s.sets_file())?;
         let records = s.library.load()?;
@@ -3161,8 +3163,16 @@ async fn set_action(app: AppHandle, action: String, name: String) -> Res<()> {
             "delete" => {
                 all.sets.remove(&name);
             }
+            "rename" => {
+                let to = to.unwrap_or_default().trim().to_string();
+                ensure!(!to.is_empty() && to.chars().count() <= 40, "Give the set a name of up to 40 letters");
+                ensure!(to == name || !all.sets.contains_key(&to), "You already have a set with this name");
+                let set = all.sets.remove(&name).context("This set no longer exists")?;
+                all.sets.insert(to, set);
+            }
             "use" | "off" | "back" => {
                 let r = s.idle_runner()?;
+                ensure!(all.hunt.as_ref().is_none_or(|h| !runner::same_path(&h.dir, &r.dir)), "Palm is searching for the mod that crashes the game. Finish or stop that first.");
                 let want = match action.as_str() {
                     "use" => all.sets.get(&name).cloned().context("This set no longer exists")?,
                     "back" => all.before.clone().context("All mods are already back")?,
@@ -3193,6 +3203,117 @@ async fn set_action(app: AppHandle, action: String, name: String) -> Res<()> {
         fsx::write_json(&s.sets_file(), &all)
     })
     .await
+}
+
+/// Where the search for a mod that crashes the game stands.
+#[derive(Serialize)]
+pub struct HuntView {
+    /// `try`: play and say how it went. `found`, or `none`: it crashes without these mods too.
+    state: &'static str,
+    /// Which start of the game this is, and how many more there are at most, this one included.
+    run: usize,
+    left: u32,
+    /// The mods under test that are on now.
+    on: Vec<String>,
+    all: usize,
+    suspects: usize,
+    found: Vec<String>,
+    /// Loaders and mods without a switch, which stay on.
+    fixed: Vec<String>,
+}
+
+fn hunt_view(h: &Hunt) -> HuntView {
+    let mut v = HuntView { state: "none", run: h.answers.len() + 1, left: 0, on: vec![], all: h.len(), suspects: 0, found: vec![], fixed: h.fixed.clone() };
+    match h.step() {
+        Step::Try { on, suspects } => {
+            v.state = "try";
+            v.left = hunt::tries(suspects) + u32::from(h.answers.is_empty());
+            v.on = h.names(&on);
+            v.suspects = suspects;
+        }
+        Step::Found(i) => {
+            v.state = "found";
+            v.found = h.names(&[i]);
+        }
+        Step::NotThese => {}
+    }
+    v
+}
+
+#[tauri::command(async)]
+fn hunt_state(s: Tauri<App>) -> Res<Option<HuntView>> {
+    (|| -> Result<_> {
+        let (all, r): (Sets, _) = (fsx::read_json(&s.sets_file())?, s.runner()?);
+        Ok(all.hunt.filter(|h| r.is_some_and(|r| runner::same_path(&h.dir, &r.dir))).as_ref().map(hunt_view))
+    })()
+    .map_err(text)
+}
+
+impl App {
+    /// Run under `change`. `start`, then `ran` or `crashed` after each try, `undo` for the last answer,
+    /// `stop` to put everything back, or `done` to leave the found mod off.
+    pub(crate) fn hunt_now(&self, action: &str) -> Result<()> {
+        let file = self.sets_file();
+        let mut all: Sets = fsx::read_json(&file)?;
+        let (r, records) = (self.idle_runner()?, self.library.load()?);
+        if action == "start" {
+            let open = all.hunt.as_ref().filter(|h| h.dir.is_dir());
+            ensure!(open.is_none_or(|h| !runner::same_path(&h.dir, &r.dir)), "Palm is already searching.");
+            ensure!(open.is_none(), "A search on your other runner is still open. Switch to that runner and finish it first.");
+            let h = Hunt::start(&r, &records)?;
+            ensure!(!h.is_empty(), "No mod is on that can be switched off");
+            self.keep_saves(&r, "Before switching mods");
+            // Written first: if Palm stops halfway, what was on is still known.
+            all.hunt = Some(h);
+            fsx::write_json(&file, &all)?;
+        }
+        let h = all.hunt.as_mut().filter(|h| runner::same_path(&h.dir, &r.dir)).context("No search is open")?;
+        let go = |h: &Hunt| sets::apply(&r, &records, &h.want(&r, &records)?);
+        let was = h.answers.clone();
+        let mut over = false;
+        let done = match action {
+            "start" => go(h),
+            "ran" | "crashed" => {
+                ensure!(matches!(h.step(), Step::Try { .. }), "The search is over already");
+                if !sets::matches(&r, &records, &h.want(&r, &records)?)? {
+                    go(h)?;
+                    bail!("Your mods were switched since this try, so it does not count. Palm has set them up again. Start the game once more.");
+                }
+                h.answers.push(action == "crashed");
+                go(h)
+            }
+            "undo" => {
+                h.answers.pop();
+                go(h)
+            }
+            "stop" | "done" => {
+                ensure!(action == "stop" || matches!(h.step(), Step::Found(_)), "No mod is found yet");
+                over = true;
+                let end = if action == "stop" { h.back(&r, &records)? } else { h.want(&r, &records)? };
+                sets::apply(&r, &records, &end)
+            }
+            _ => bail!("Unknown action"),
+        };
+        if let Err(e) = done {
+            // The files are as before, so the answers must be too.
+            h.answers = was;
+            if action == "start" {
+                all.hunt = None;
+                fsx::write_json(&file, &all)?;
+            }
+            return Err(e);
+        }
+        self.say(&format!("Search for a crashing mod: {action}, {} answers", h.answers.len()));
+        if over {
+            all.hunt = None;
+        }
+        fsx::write_json(&file, &all)
+    }
+}
+
+#[tauri::command]
+async fn hunt_action(app: AppHandle, action: String) -> Res<()> {
+    work(app, "Searching for the crashing mod", move |s| s.hunt_now(&action)).await
 }
 
 #[derive(Serialize)]
@@ -3759,7 +3880,12 @@ async fn small_thumb(net: &Net, url: &str, width: u32) -> Result<(Vec<u8>, bool)
     if good && net.recent(url, PICTURE_DAYS) && let Ok(b) = fs::read(&file) {
         return Ok((b, true));
     }
-    let full = thumb(net, url).await?;
+    let full = match net.wider_copy(url, width).filter(|_| net.recent(url, PICTURE_DAYS)) {
+        // A moving one is served as it is: making it narrower takes seconds.
+        Some(b) if crate::small::moves(&b) => return Ok((b, true)),
+        Some(b) => b,
+        None => thumb(net, url).await?,
+    };
     if net.small_copy(url, width).1 && let Ok(b) = fs::read(&file) {
         return Ok((b, true));
     }
@@ -3922,7 +4048,7 @@ fn setup(app: &AppHandle) -> Result<()> {
     tauri::async_runtime::spawn(async move { report::send_waiting(&later.state::<App>()).await });
     std::thread::spawn(move || {
         let s = app.state::<App>();
-        if let Ok(freed @ 1..) = s.net.tidy(crate::net::unix().saturating_sub(14 * 86_400)) {
+        if let Ok(freed @ 1..) = s.net.tidy(crate::net::unix().saturating_sub(14 * 86_400), 300 << 20) {
             say(&s.data, &format!("Deleted {} MB of old saved pictures", freed.div_ceil(1 << 20)));
         }
         if let freed @ 1.. = s.library.share_backups() {
@@ -4033,7 +4159,7 @@ pub fn run() {
             download, site_open, site_close, list_downloads, download_action, prepare, choose, discard, install, installed, still_works, uninstall_preview,
             uninstall, set_enabled, check_updates, set_keep, set_source, rename_mod, merge_mods, own_matches, link_mod, mod_files, foundations, place_check, move_file, toggle_file, toggle_vise, suspect_keep_off, adopt, adopt_base, keybindings, keys_switch, keys_in_game, keyboard, vicehook_keys, stream_deck, stream_deck_save, stream_deck_install, stream_deck_link, stream_deck_export, program_icon, backups, restore_backup,
             purge_backups, log_tail, diagnostics, clear_cache, app_update, app_update_install, open_url, blocked, allow_blocked, open_protection_history, restart_app, reveal,
-            start_game, save_list, save_now, save_restore, save_forget, mod_sets, set_action, last_crash, last_played,
+            start_game, save_list, save_now, save_restore, save_forget, mod_sets, set_action, hunt_state, hunt_action, last_crash, last_played,
             options_list, options_read, options_write, browser_files, palm_notes, notes_seen, vodka_seen, add_target, set_runner_test, forget_target, copy_preview, copy_mods, copy_undo, game_mods, move_preview, move_runner, move_undo, move_keep, share_saves, runner_saves, saves_missing_mods, import_saves,
             github_state, github_sign_in, github_sign_out, github_device_start, github_device_wait, github_device_cancel, ai_context,
             report::report_state, report::report_make, report::report_send, report::report_mail, report::report_answer, report::report_reopen, report::report_seen, report::report_retry, report::report_drop, report::report_save,
@@ -4111,6 +4237,45 @@ mod tests {
         let is = |l: &[(&str, bool)]| l.iter().map(|(a, e)| (a.to_string(), *e)).collect::<Vec<_>>();
         assert_eq!(got(false), is(&[("ViceMenu", true), ("Console", false), ("up", true), ("other", true)]));
         assert_eq!(got(true), is(&[("ViceMenu", true), ("Console", false), ("other", true)]));
+    }
+
+    #[test]
+    fn a_search_survives_a_restart_and_ignores_a_try_with_other_mods() {
+        let t = tempfile::tempdir().unwrap();
+        let open = || App::open(t.path().join("data"), true, &|| Box::new(|_| {})).unwrap();
+        let s = open();
+        let (_f, runner) = crate::runner::tests::fixture();
+        let mods = runner.parent().unwrap().join("mods");
+        s.save_settings(Settings { runner_exe: Some(runner), ..s.settings() }).unwrap();
+        assert!(s.hunt_now("start").is_err() && s.hunt_now("ran").is_err(), "nothing to switch");
+        for f in ["a", "b", "c", "d"] {
+            fs::write(mods.join(format!("{f}.asi")), f).unwrap();
+        }
+        let on = |f: &str| mods.join(format!("{f}.asi")).exists();
+        let all = || ["a", "b", "c", "d"].map(on);
+        s.hunt_now("start").unwrap();
+        assert!(s.hunt_now("start").is_err() && s.hunt_now("done").is_err() && all() == [false; 4]);
+        drop(s);
+        let s = open();
+        s.hunt_now("ran").unwrap();
+        assert_eq!(all(), [true, true, false, false]);
+        fs::rename(mods.join("a.asi"), mods.join("a.asi.disabled")).unwrap();
+        assert!(s.hunt_now("crashed").unwrap_err().to_string().contains("does not count"));
+        assert_eq!(all(), [true, true, false, false], "set up again");
+        s.hunt_now("crashed").unwrap();
+        s.hunt_now("undo").unwrap();
+        assert_eq!(all(), [true, true, false, false]);
+        s.hunt_now("ran").unwrap();
+        assert_eq!(all(), [true, true, true, false]);
+        s.hunt_now("ran").unwrap();
+        assert_eq!(all(), [true, true, true, false], "d is found and stays off");
+        assert!(s.hunt_now("ran").is_err());
+        s.hunt_now("done").unwrap();
+        assert!(all() == [true, true, true, false] && s.hunt_now("stop").is_err());
+        s.hunt_now("start").unwrap();
+        s.hunt_now("crashed").unwrap();
+        s.hunt_now("stop").unwrap();
+        assert_eq!(all(), [true, true, true, false], "back to how it was");
     }
 
     #[test]

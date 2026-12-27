@@ -383,15 +383,15 @@ const HELP: { id: string; name: string; icon: ReactNode; list: Entry[] }[] = [
       {
         id: "crash",
         q: en("The game crashes with mods. How do I find the cause?"),
-        a: en("After a crash on Vodka, Home may name a mod from the crash report. That is a hint, not proof. To be sure, test with your mods off."),
+        a: en("After a crash on Vodka, Home may name a mod from the crash report. That is a hint, not proof. To be sure, let Palm search with you."),
         steps: [
-          en("Under Mod sets, press Turn all mods off and start the game."),
-          en("If it runs, close it, press Turn mods back on, and switch half of your mods off."),
-          en("Repeat with the half that crashes until one mod is left."),
+          en("Under Your mods, Tools, open Find a crashing mod and start the search."),
+          en("Palm turns part of your mods on. Start the game and do what made it crash."),
+          en("Tell Palm whether it crashed. Repeat until one mod is left."),
           en("Update that mod, or leave it off and tell its author."),
         ],
         note: en("If it also crashes with all mods off, the cause is probably not a mod."),
-        go: [[en("Mod sets"), "installed", "sets"]],
+        go: [[en("Find a crashing mod"), "installed", "hunt"]],
       },
       {
         id: "compat",

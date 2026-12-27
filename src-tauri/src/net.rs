@@ -283,8 +283,16 @@ impl Net {
         let body = self.dir.join(hex::encode(Sha256::digest(url.as_bytes())));
         let copy = body.with_extension(crate::small::ending(width));
         let at = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-        let good = at(&copy).zip(at(&body)).is_some_and(|(c, b)| c >= b);
+        // The full picture may be gone to save space.
+        let good = at(&copy).is_some_and(|c| at(&body).is_none_or(|b| c >= b));
         (copy, good)
+    }
+
+    /// The narrowest saved copy that is wider than `width`, when the full picture went to save space.
+    pub fn wider_copy(&self, url: &str, width: u32) -> Option<Vec<u8>> {
+        let body = self.dir.join(hex::encode(Sha256::digest(url.as_bytes())));
+        let wider = || crate::small::WIDTHS.into_iter().filter(|w| *w > width).find_map(|w| std::fs::read(body.with_extension(crate::small::ending(w))).ok());
+        if body.exists() { None } else { wider() }
     }
 
     /// `None` means "not modified".
@@ -358,8 +366,12 @@ impl Net {
 
     /// Delete saved pictures last checked before `before`. One that a list still shows is checked again
     /// every week. Pages stay: some are kept until the site changes them, to ask less of it.
-    pub fn tidy(&self, before: u64) -> Result<u64> {
+    ///
+    /// Above `most` bytes the full pictures checked longest ago go too. Their small copies stay, so lists look
+    /// the same; a mod's own page asks for the picture again.
+    pub fn tidy(&self, before: u64, most: u64) -> Result<u64> {
         let mut freed = 0;
+        let mut kept = vec![];
         for e in std::fs::read_dir(&self.dir)?.flatten() {
             let note = e.path();
             if note.extension().is_none_or(|x| x != "json") {
@@ -367,17 +379,34 @@ impl Net {
             }
             let Ok(meta) = fsx::read_json::<Meta>(&note) else { continue };
             let body = note.with_extension("");
-            if meta.at >= before || !starts_as_picture(&body) {
+            let gone = !body.exists();
+            if !gone && !starts_as_picture(&body) {
                 continue;
             }
             let size = std::fs::metadata(&body).map_or(0, |m| m.len());
+            if meta.at >= before {
+                kept.push((meta.at, size, body));
+                continue;
+            }
             // One that is being read right now goes next time.
-            if std::fs::remove_file(&body).is_ok() {
+            if gone || std::fs::remove_file(&body).is_ok() {
                 let _ = std::fs::remove_file(&note);
                 // "small" alone is from before there were several widths.
                 for x in crate::small::WIDTHS.map(crate::small::ending).into_iter().chain(["small".into()]) {
                     let _ = std::fs::remove_file(note.with_extension(x));
                 }
+                freed += size;
+            }
+        }
+        let mut all: u64 = kept.iter().map(|(_, size, _)| size).sum();
+        kept.sort_by_key(|(at, ..)| *at);
+        // Lists show a light picture itself, so those stay.
+        for (_, size, body) in kept.into_iter().filter(|(_, size, _)| *size > crate::small::LIGHT as u64) {
+            if all <= most {
+                break;
+            }
+            if std::fs::remove_file(&body).is_ok() {
+                all -= size;
                 freed += size;
             }
         }
@@ -472,11 +501,36 @@ pub mod tests {
         std::fs::write(dir.join("new.small240"), "small").unwrap();
         std::fs::write(dir.join("list.kept"), "[]").unwrap();
         std::fs::write(dir.join("damaged.json"), "{").unwrap();
-        assert_eq!(net.tidy(50).unwrap(), png.len() as u64);
+        assert_eq!(net.tidy(50, 1 << 30).unwrap(), png.len() as u64);
         let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         left.sort();
         assert_eq!(left, ["damaged.json", "list.kept", "new", "new.json", "new.small240", "page", "page.json"]);
-        assert_eq!(net.tidy(50).unwrap(), 0);
+        assert_eq!(net.tidy(50, 1 << 30).unwrap(), 0);
+    }
+
+    #[test]
+    fn full_pictures_above_the_limit_go_and_lists_keep_their_copies() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("cache");
+        std::fs::create_dir_all(&dir).unwrap();
+        let net = Net::new(dir.clone(), None).unwrap();
+        let mut big = b"\x89PNG\r\n\x1a\n".to_vec();
+        big.resize(200 << 10, 0);
+        let at = |u: &str| dir.join(hex::encode(Sha256::digest(u.as_bytes())));
+        for (url, bytes, when) in [("a", &big[..], 60), ("b", &big, 70), ("c", &big, 80), ("light", &big[..100], 51)] {
+            std::fs::write(at(url), bytes).unwrap();
+            fsx::write_json(&at(url).with_extension("json"), &Meta { url: url.into(), etag: None, at: when }).unwrap();
+            std::fs::write(at(url).with_extension("small240"), "small").unwrap();
+        }
+        assert_eq!(net.tidy(50, 450 << 10).unwrap(), 200 << 10);
+        assert_eq!(["a", "b", "c", "light"].map(|u| at(u).exists()), [false, true, true, true], "the oldest goes");
+        assert!(net.small_copy("a", 240).1 && net.peek("a").is_none(), "its copy still serves the lists");
+        std::fs::write(at("a").with_extension("small560"), "wide").unwrap();
+        std::fs::write(at("b").with_extension("small560"), "wide").unwrap();
+        assert_eq!(net.wider_copy("a", 240).as_deref(), Some(&b"wide"[..]));
+        assert!(net.wider_copy("a", 560).is_none() && net.wider_copy("b", 240).is_none(), "only when there is one and the picture is gone");
+        assert_eq!(net.tidy(65, 1 << 30).unwrap(), 100);
+        assert!(!net.small_copy("a", 240).0.exists() && !at("a").with_extension("json").exists(), "and goes once it is old");
     }
 
     fn signed_in(api: &str, dir: &std::path::Path) -> Net {

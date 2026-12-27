@@ -1687,6 +1687,23 @@ dialog .body > * + * {
   display: inline-flex;
   align-items: center;
 }
+.hunt {
+  display: grid;
+  gap: 12px;
+}
+.hunt p,
+.hunt ol {
+  margin: 0;
+}
+.hunt ol {
+  display: grid;
+  gap: 6px;
+  padding-left: 20px;
+}
+.chips .chip small {
+  color: inherit;
+  opacity: 0.65;
+}
 .chip .icon {
   width: 26px;
   height: 26px;
@@ -4451,7 +4468,6 @@ dialog footer {
   border-color: color-mix(in srgb, currentColor 45%, transparent);
 }
 .mrow .runs {
-  flex-wrap: nowrap;
   gap: 4px;
 }
 .mrow .run {

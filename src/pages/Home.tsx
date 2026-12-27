@@ -4,6 +4,7 @@ import { ArrowRight, Compass, Clock, Download, ExternalLink, FolderOpen, Gamepad
 import { ago, api, isProgram, lasted, VICEHOOK, VISE, type Crash, type Played, type Settings, type Spot } from "../api";
 import { Button, gameMoved, playLabel, Restart, SourceMark, Switch, useStore } from "../ui";
 import logo from "../logo.svg";
+import { useHunt } from "./Hunt";
 import { byMod, Sets } from "./Installed";
 import { GoneNote } from "./Gone";
 import { MoveNote } from "./Move";
@@ -110,6 +111,23 @@ function LastPlayed() {
   );
 }
 
+/** Most mods are off while Palm searches, so this stays in sight until the search is over. */
+function HuntNote() {
+  const s = useStore();
+  const h = useHunt();
+  if (!h) return null;
+  return (
+    <div className="note">
+      <p>
+        <b>{t("Palm is searching for the mod that crashes the game.")}</b> {h.state === "try" ? t("Some of your mods are off until then.") : t("There is a result.")}
+      </p>
+      <Button kind="main" onClick={() => s.go("installed", "hunt")}>
+        {h.state === "try" ? t("Continue the search") : t("Show")}
+      </Button>
+    </div>
+  );
+}
+
 /** Vodka's own crash report, read for names of mods. Being named is a hint, not proof. */
 function CrashNote() {
   const s = useStore();
@@ -152,6 +170,7 @@ function CrashNote() {
             {t("Turn it off")}
           </Button>
         )}
+        <Button onClick={() => s.go("installed", "hunt")}>{t("Find the mod")}</Button>
         <Button onClick={() => s.report({ category: "crash", title: t("The game crashed") })}>{t("Report this problem")}</Button>
         <Button kind="quiet" onClick={() => void dismiss().then(() => setC(null))}>
           {t("Dismiss")}
@@ -261,6 +280,7 @@ export function Home() {
         </div>
       )}
       <MoveNote />
+      <HuntNote />
       <CrashNote />
       <GoneNote />
       {moved.length > 0 && (

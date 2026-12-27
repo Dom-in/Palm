@@ -169,6 +169,10 @@ impl Record {
     pub fn shared(&self) -> impl Iterator<Item = PathBuf> {
         self.needs.iter().filter_map(|n| n.strip_prefix("file:")).map(|p| self.runner_dir.join(p))
     }
+    /// Another mod names it as one it needs.
+    pub fn is(&self, id: &str) -> bool {
+        self.manifest_id.as_deref() == Some(id) || [format!("gta6mods:{id}"), format!("gta6modsfr:{id}")].contains(&self.info.uid)
+    }
     pub fn owns(&self, path: &Path) -> bool {
         let k = key(path);
         self.files.iter().any(|f| key(&f.path) == k || f.parked().iter().any(|p| key(p) == k))
@@ -293,7 +297,7 @@ pub fn targets(r: &Runner, plan: &Plan, game: Option<&Path>) -> Result<Vec<PathB
         .collect()
 }
 
-fn is_hook(p: &Path) -> bool {
+pub(crate) fn is_hook(p: &Path) -> bool {
     p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("vicehook.dll"))
 }
 

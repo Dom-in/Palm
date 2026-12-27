@@ -963,7 +963,7 @@ pub fn not_loaded(rec: &Record, health: &Report, env: &Env) -> Option<String> {
 fn mod_present(id: &str, env: &Env) -> bool {
     let Some(r) = env.runner else { return false };
     let here = |rec: &&crate::library::Record| same_path(&rec.runner_dir, &r.dir);
-    env.records.iter().filter(here).any(|rec| rec.manifest_id.as_deref() == Some(id) || [format!("gta6mods:{id}"), format!("gta6modsfr:{id}")].contains(&rec.info.uid))
+    env.records.iter().filter(here).any(|rec| rec.is(id))
         || r.native_dirs.iter().any(|d| ["dll", "asi"].iter().any(|x| d.join(format!("6mods-{id}.{x}")).is_file()))
 }
 

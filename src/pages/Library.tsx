@@ -1,9 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowUpCircle, Boxes, Check, ChevronDown, Copy, Download, ExternalLink, FolderOpen, FolderSearch, Gamepad2, Layers, LayoutGrid, List, Package, RefreshCw, Search, Share2, SlidersHorizontal, Trash2, TriangleAlert, Wrench, X } from "lucide-react";
+import { ArrowUpCircle, Boxes, Bug, Check, ChevronDown, Copy, Download, ExternalLink, FolderOpen, FolderSearch, Gamepad2, Layers, LayoutGrid, List, Package, RefreshCw, Search, Share2, SlidersHorizontal, Trash2, TriangleAlert, Wrench, X } from "lucide-react";
 import { api, CATEGORIES, day, isProgram, pickMod, programs, SOURCES, VICEHOOK, VISE, type Foundation, type Installed, type Loose, type ModInfo, type Spot } from "../api";
 import { Art, Button, Category, Empty, Findings, gameMoved, Get, Head, Modal, Switch, Tabs, useStore, Run, RunList, verdictText, wordNow } from "../ui";
 import { GameMods } from "./GameMods";
 import { GoneNote } from "./Gone";
+import { Hunt } from "./Hunt";
 import { Base, Keep, LinkTo, Note, Options, Own, Places, Remove, Sets, Unmanaged, WhatsNew } from "./Installed";
 import { ModUse } from "./Keys";
 import { KeyClash } from "./Loaders";
@@ -16,7 +17,7 @@ const NEEDS: Record<string, string> = { vise: "VISE", vicehook: "ViceHook", "scr
 const SORTS: Record<string, string> = { name: en("Name"), changed: en("Last changed"), type: en("Type of mod"), attention: en("Problems first") };
 const VERDICT = { red: 0, yellow: 1, green: 2 };
 const TABS = ["all", "enabled", "disabled", "updates"];
-const TOOLS = ["tools", "sets", "loaders", "folders", "game", "share", "copy"];
+const TOOLS = ["tools", "sets", "hunt", "loaders", "folders", "game", "share", "copy"];
 /** Tiles, or a list whose rows unfold. Kept across starts, like the view of Discover. */
 const VIEWS = [
   ["tiles", en("Tiles"), LayoutGrid],
@@ -541,6 +542,7 @@ export function Library() {
   const other = s.boot.targets.length > 2 ? t("Copy to another runner") : t("Copy to {name}", { name: s.boot.targets.find((x) => !x.current)?.name ?? "" });
   const tools: [id: string, name: string, about: string, icon: ReactNode, count?: number][] = [
     ["sets", t("Mod sets"), t("Switch a whole selection of mods at once."), <Layers size={18} />],
+    ["hunt", t("Find a crashing mod"), t("Palm finds the mod that crashes the game with you."), <Bug size={18} />],
     ["loaders", t("Loaders"), t("VISE and ViceHook, which other mods run on."), <Boxes size={18} />, baseUpdates.length],
     ["folders", t("Files in your folders"), t("Mods put there by hand and files in the wrong place."), <FolderSearch size={18} />, strays],
     ["game", t("In the game's folder"), t("Mods with their own installer, such as graphics add-ons."), <Gamepad2 size={18} />],
@@ -728,6 +730,8 @@ export function Library() {
       {picked && <Panel key={picked.record.id} mod={picked} onClose={() => setShown("")} />}
       {tool === "share" ? (
         <Share onClose={back} />
+      ) : tool === "hunt" ? (
+        <Hunt onClose={back} />
       ) : tool === "copy" ? (
         <Transfer onClose={back} />
       ) : (

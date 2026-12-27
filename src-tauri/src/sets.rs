@@ -19,8 +19,8 @@ use crate::{
 #[serde(default)]
 pub struct Set {
     /// Where each file sits while it is on.
-    files: Vec<PathBuf>,
-    vise: bool,
+    pub(crate) files: Vec<PathBuf>,
+    pub(crate) vise: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -29,6 +29,8 @@ pub struct Sets {
     pub sets: BTreeMap<String, Set>,
     /// What was on before everything was turned off.
     pub before: Option<Set>,
+    /// The search for a mod that crashes the game, while it is on.
+    pub hunt: Option<crate::hunt::Hunt>,
 }
 
 impl Sets {
@@ -39,10 +41,13 @@ impl Sets {
                 *f = to;
             }
         }
+        if let Some(h) = &mut self.hunt {
+            h.rehome(old, new);
+        }
     }
 }
 
-fn same(a: &Path, b: &Path) -> bool {
+pub(crate) fn same(a: &Path, b: &Path) -> bool {
     a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
 }
 
@@ -53,7 +58,7 @@ fn movable(f: &FoundMod, records: &[Record]) -> bool {
 }
 
 /// Every file that can be switched, with the place it has while on.
-fn all(r: &Runner, records: &[Record]) -> Result<Vec<(FoundMod, PathBuf)>> {
+pub(crate) fn all(r: &Runner, records: &[Record]) -> Result<Vec<(FoundMod, PathBuf)>> {
     runner::scan(r)
         .into_iter()
         .filter(|f| movable(f, records))
@@ -69,6 +74,18 @@ pub fn belongs(r: &Runner, set: &Set) -> bool {
 pub fn now(r: &Runner, records: &[Record]) -> Result<Set> {
     let files = all(r, records)?.into_iter().filter(|(f, _)| f.enabled).map(|(_, p)| p).collect();
     Ok(Set { files, vise: r.vise.as_ref().is_some_and(|v| v.enabled) })
+}
+
+/// The mods in a set, by name. Files that are gone do not count.
+pub fn names(r: &Runner, records: &[Record], set: &Set) -> Result<Vec<String>> {
+    let mut out: Vec<String> = all(r, records)?
+        .into_iter()
+        .filter(|(_, p)| set.files.iter().any(|w| same(w, p)))
+        .map(|(f, _)| records.iter().find(|x| x.owns(&f.path)).map_or(f.name, |x| x.info.name.clone()))
+        .collect();
+    out.sort_by_key(|n| n.to_lowercase());
+    out.dedup();
+    Ok(out)
 }
 
 /// Do the files that are on match this set? Files that are gone do not count.
@@ -116,7 +133,7 @@ mod tests {
     fn sets_go_along_when_suspect_gets_a_new_folder() {
         let (old, new) = (Path::new(r"C:\S\versions\v2.2.1"), Path::new(r"C:\S\versions\v2.3.0"));
         let set = |v: &str| Set { files: vec![format!(r"C:\S\versions\{v}\plugins\a.asi").into(), r"C:\S\mods\b.asi".into()], vise: true };
-        let mut all = Sets { sets: [("mine".to_string(), set("v2.2.1"))].into(), before: Some(set("v2.2.1")) };
+        let mut all = Sets { sets: [("mine".to_string(), set("v2.2.1"))].into(), before: Some(set("v2.2.1")), hunt: None };
         all.rehome(old, new);
         assert_eq!((&all.sets["mine"], all.before.as_ref()), (&set("v2.3.0"), Some(&set("v2.3.0"))), "the shared mods folder stays");
     }
@@ -131,6 +148,7 @@ mod tests {
         let look = || runner::inspect(&exe, None, None).unwrap();
         let before = now(&look(), &[]).unwrap();
         assert_eq!((before.files.len(), before.vise), (3, true));
+        assert_eq!(names(&look(), &[], &before).unwrap(), ["a.asi", "p.asi", "s.luau"]);
         apply(&look(), &[], &Set::default()).unwrap();
         let r = look();
         assert!(!r.vise.as_ref().unwrap().enabled && runner::scan(&r).iter().all(|f| !f.enabled || f.name.starts_with("vise-")));

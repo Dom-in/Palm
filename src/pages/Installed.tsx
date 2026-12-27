@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowUpCircle, ChevronDown, Download, ExternalLink, FolderOpen, Info, Wrench, X } from "lucide-react";
+import { ArrowUpCircle, ChevronDown, Download, ExternalLink, FolderOpen, Info, Pencil, Wrench } from "lucide-react";
 import { api, day, size, SOURCES, type ModInfo, type Foundation, type Installed, type Loose, type ModSets, type Preview, type Rec, type Release, type Spot } from "../api";
 import { Button, Get, Modal, Switch, useStore } from "../ui";
 import { Text } from "./Details";
@@ -385,17 +385,19 @@ export function Keep({ rec }: { rec: Rec }) {
   );
 }
 
-/** Switch a whole selection of mods at once. `brief` only offers sets that exist. */
+/** Switch a whole selection of mods at once. `brief` leaves out changing a set. */
 export function Sets({ brief }: { brief?: boolean }) {
   const s = useStore();
   const [all, setAll] = useState<ModSets | null>(null);
   const [name, setName] = useState<string | null>(null);
+  const [edit, setEdit] = useState("");
+  const [to, setTo] = useState("");
   const [drop, setDrop] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => void api.modSets().then(setAll, () => setAll(null)), [s.tick]);
-  const run = async (action: Parameters<typeof api.setAction>[0], n = "", done?: string) => {
+  const run = async (action: Parameters<typeof api.setAction>[0], n = "", done?: string, as = "") => {
     setBusy(true);
-    const ok = await s.attempt(() => api.setAction(action, n), done);
+    const ok = await s.attempt(() => api.setAction(action, n, as), done);
     await s.reload();
     setBusy(false);
     return ok;
@@ -403,6 +405,7 @@ export function Sets({ brief }: { brief?: boolean }) {
   if (!all || !s.boot.runner) return null;
   const stop = busy || s.boot.runner.running;
   const free = (name ?? "").trim();
+  const picked = all.sets.find((x) => x.name === edit);
   const save = () => void run("save", free, t("{name} saved", { name: free })).then((ok) => ok && setName(null));
   return (
     <div className="sets" role="group" aria-label={t("Mod sets")}>
@@ -418,20 +421,44 @@ export function Sets({ brief }: { brief?: boolean }) {
         {all.sets.map((x) => (
           <span key={x.name} className="chip">
             <button type="button" aria-pressed={x.active} disabled={stop} title={t("Turn on only the mods in {name}", { name: x.name })} onClick={() => void run("use", x.name, t("{name} is on", { name: x.name }))}>
-              {x.name}
+              {x.name} <small className="num">{x.mods.length}</small>
             </button>
             {!brief && (
-              <button type="button" className="icon" aria-label={t("Delete the set {name}", { name: x.name })} onClick={() => setDrop(x.name)}>
-                <X size={13} />
+              <button type="button" className="icon" title={t("Change the set {name}", { name: x.name })} aria-label={t("Change the set {name}", { name: x.name })} onClick={() => (setEdit(x.name), setTo(x.name))}>
+                <Pencil size={13} />
               </button>
             )}
           </span>
         ))}
       </div>
-      {!brief && (
-        <Button kind="quiet" disabled={busy} onClick={() => setName("")}>
-          {t("Save as a set")}
-        </Button>
+      <Button kind="quiet" disabled={busy} onClick={() => setName("")}>
+        {t("Save as a set")}
+      </Button>
+      {picked && (
+        <Modal
+          title={t("Change the set {name}", { name: edit })}
+          onClose={() => setEdit("")}
+          foot={
+            <>
+              <Button kind="danger" disabled={busy} onClick={() => (setEdit(""), setDrop(edit))}>
+                {t("Delete set")}
+              </Button>
+              <Button kind="main" busy={busy} disabled={!to.trim() || to.trim() === edit} onClick={() => void run("rename", edit, t("{name} saved", { name: to.trim() }), to).then((ok) => ok && setEdit(""))}>
+                {t("Rename")}
+              </Button>
+            </>
+          }
+        >
+          <label className="field">
+            {t("Name")}
+            <input data-focus maxLength={40} value={to} onChange={(e) => setTo(e.target.value)} />
+          </label>
+          <h3>{tn(picked.mods.length, "1 mod in this set", "{n} mods in this set")}</h3>
+          <p className="soft">{picked.mods.join(", ") || t("None. This set turns all mods off.")}</p>
+          <Button disabled={busy || picked.active} onClick={() => void run("save", edit, t("{name} saved", { name: edit }))}>
+            {picked.active ? t("Matches what is on now") : t("Replace with the mods that are on now")}
+          </Button>
+        </Modal>
       )}
       {name !== null && (
         <Modal

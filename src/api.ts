@@ -160,7 +160,9 @@ export type Copied = { id: string; name: string; undoSet: string | null; error: 
 export type Launcher = { path: string; name: string; direct: boolean };
 /** `runner`: whose saves these are, when that runner is still set up. */
 export type SaveCopy = { id: string; runner: string | null; at: string; why: string; by_hand: boolean; size: number; settings: string[]; slots: { name: string; at: string | null }[] };
-export type ModSets = { sets: { name: string; active: boolean }[]; paused: boolean };
+export type ModSets = { sets: { name: string; active: boolean; /** Names. */ mods: string[] }[]; paused: boolean };
+/** The search for a mod that crashes the game. `left`: starts of the game still needed at most. `fixed` stays on all the time. */
+export type Hunt = { state: "try" | "found" | "none"; run: number; left: number; on: string[]; all: number; suspects: number; found: string[]; fixed: string[] };
 export type Suspect = { id: string | null; name: string; on: boolean };
 export type Crash = { at: number; named: Suspect[]; newest: Suspect | null; /** Libraries in it that are none of the mods Palm sees, and whether each still lies beside the runner. */ strangers: [string, boolean][]; /** The game's own files are the likely cause. */ incomplete: boolean };
 /** The last session and the latest save. What is not known is null. Times are Unix seconds. */
@@ -514,7 +516,10 @@ export const api = {
   restoreSave: (id: string, settings = false) => invoke<void>("save_restore", { id, settings }),
   forgetSave: (id: string) => invoke<void>("save_forget", { id }),
   modSets: () => invoke<ModSets>("mod_sets"),
-  setAction: (action: "save" | "use" | "delete" | "off" | "back", name = "") => invoke<void>("set_action", { action, name }),
+  setAction: (action: "save" | "use" | "delete" | "rename" | "off" | "back", name = "", to = "") => invoke<void>("set_action", { action, name, to }),
+  hunt: () => invoke<Hunt | null>("hunt_state"),
+  /** `ran` and `crashed` answer a try; `stop` puts every mod back, `done` leaves the found one off. */
+  huntAction: (action: "start" | "ran" | "crashed" | "undo" | "stop" | "done") => invoke<void>("hunt_action", { action }),
   lastCrash: () => invoke<Crash | null>("last_crash"),
   lastPlayed: () => invoke<Played>("last_played"),
   optionFiles: (id: string) => invoke<string[]>("options_list", { id }),
