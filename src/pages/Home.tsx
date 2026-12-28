@@ -155,7 +155,8 @@ function CrashNote() {
   };
   const others = c.strangers;
   const left = others.filter(([, beside]) => beside).map(([n]) => n);
-  const pick = c.named[0] ?? (c.incomplete || others.length ? null : c.newest);
+  // The last one installed was on when the game ran well, unless it is in `since`.
+  const pick = c.named[0] ?? (c.incomplete || others.length || c.since ? null : c.newest);
   const dismiss = () => s.attempt(async () => s.setBoot(await api.saveSettings({ ...s.boot.settings, seenCrash: c.at })));
   return (
     <div className="note bad">
@@ -166,7 +167,7 @@ function CrashNote() {
           ? t("Its crash report mentions {names}. That is a hint, not proof.", { names: c.named.map((n) => n.name).join(", ") })
           : others.length
             ? t("Its crash report mentions {names}, which is not among your mods now. It may belong to a mod you have removed since. That is a hint, not proof.", { names: others.map(([n]) => n).join(", ") })
-            : pick && !since.length
+            : pick
             ? t("Its crash report names none of your mods. The last one you changed before it was {name}.", { name: pick.name })
             : t("Its crash report names none of your mods.")}
         {pick && !pick.on ? ` ${t("{name} is off now.", { name: pick.name })}` : ""}
@@ -191,7 +192,7 @@ function CrashNote() {
             {t("Undo these changes")}
           </Button>
         )}
-        {pick?.id && pick.on && (!since.length || c.named.length > 0) && (
+        {pick?.id && pick.on && (
           <Button busy={busy === "off"} disabled={!!busy || s.boot.runner?.running} onClick={() => void act("off", () => api.setEnabled(pick.id!, false), t("{name} is off", { name: pick.name }))}>
             {since.length ? t("Turn off {name}", { name: pick.name }) : t("Turn it off")}
           </Button>

@@ -130,7 +130,7 @@ Palm updates itself when it starts. Every update is checked against Palm's signi
 
 **Shortcuts:** drop a mod file anywhere on Palm to install it. `Ctrl K` searches mods, pages and settings, `Ctrl F` searches the page, `Ctrl 1` to `Ctrl 5` switch pages, `Ctrl I` opens your mods, `Alt Left` goes back from a mod, and `Left` and `Right` step to the previous or next mod of the list you opened it from, as filtered and sorted there.
 
-**After a crash**, Home names the installed mods that appear in Vodka's crash report. That is a hint, not proof.
+**After a crash**, Home names the installed mods that appear in the runner's crash report. That is a hint, not proof. It also lists the mods that are new, updated or switched on since the game last ran without a crash, and one button undoes those changes. "Find the mod" searches for the cause with you, try by try.
 
 </details>
 
