@@ -19,6 +19,10 @@ pub const REMOVED: &str = "Windows Security found a threat in this file and remo
 /// Said when an unpacked file is no longer what came out of the archive, or cannot be opened.
 pub const TOUCHED: &str = "A file of this mod was changed or locked right after Palm unpacked it, so nothing was installed. This is usually an antivirus. Look in its history or quarantine, and allow the file there only if you trust the mod's author. Then install the mod again.";
 
+/// Said when a download may not even be written: Palm made that folder itself, so it is not a matter of rights.
+pub const HELD: &str = "Windows would not let Palm save this file. Usually a security program blocks it because it takes the file for a threat. \
+    Look in its history or quarantine, and allow the file there only if you trust the mod's author. Then retry.";
+
 /// An error as the user should read it. Windows' own words for an antivirus block
 /// ("os error 225") do not say what happened or what to do.
 pub fn explain(e: &anyhow::Error) -> String {
@@ -160,6 +164,32 @@ pub fn writable(p: &Path) -> io::Result<()> {
         fs::set_permissions(p, now)?;
     }
     Ok(())
+}
+
+/// The programs that have this file open, by the names Windows shows for them. Empty when it cannot tell.
+pub fn users_of(path: &Path) -> Vec<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::System::RestartManager::{CCH_RM_SESSION_KEY, RM_PROCESS_INFO, RmEndSession, RmGetList, RmRegisterResources, RmStartSession};
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let (mut session, mut key) = (0, [0u16; CCH_RM_SESSION_KEY as usize + 1]);
+    // shortcut: names the first 8 programs, raise it if a file is ever held by more.
+    let mut found = [RM_PROCESS_INFO::default(); 8];
+    let (mut needed, mut n, mut why) = (0, found.len() as u32, 0);
+    // SAFETY: every buffer outlives its call, `wide` and `key` are NUL-terminated, and `n` is the room in `found`.
+    let done = unsafe {
+        if RmStartSession(&mut session, 0, key.as_mut_ptr()) != 0 {
+            return vec![];
+        }
+        let done = RmRegisterResources(session, 1, &wide.as_ptr(), 0, std::ptr::null(), 0, std::ptr::null()) == 0
+            && RmGetList(session, &mut needed, &mut n, found.as_mut_ptr(), &mut why) == 0;
+        RmEndSession(session);
+        done
+    };
+    let name = |p: &RM_PROCESS_INFO| String::from_utf16_lossy(p.strAppName.split(|c| *c == 0).next().unwrap_or_default());
+    let mut names: Vec<_> = found.iter().take(if done { n as usize } else { 0 }).map(name).filter(|n| !n.is_empty()).collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// Rename that fails instead of replacing an existing destination.

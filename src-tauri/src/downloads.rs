@@ -59,6 +59,8 @@ const CANCEL: u8 = 2;
 
 /// Seconds to wait before another try after a lost connection.
 const PAUSES: [u64; 2] = if cfg!(test) { [0, 0] } else { [2, 6] };
+/// Added once every try timed out: what is left for the user to do.
+const SLOW: &str = ", and Palm tried several times. Your connection to this site is slow or blocked. Retry later, or download the file in your browser and drop it on Palm's window.";
 /// Bytes that must arrive for a try to count as getting on.
 const PROGRESS: u64 = if cfg!(test) { 1 } else { 1 << 20 };
 
@@ -215,7 +217,10 @@ impl Downloads {
                 Ok(End::Stopped(CANCEL)) => me.forget(&id),
                 Ok(End::Stopped(_)) => me.edit(&id, true, |i| i.state = State::Paused),
                 Err(e) => {
-                    let why = crate::fsx::explain(&e);
+                    let mut why = crate::fsx::explain(&e);
+                    if why.ends_with("took too long to answer") {
+                        why += SLOW;
+                    }
                     if let Ok(i) = me.get(&id) {
                         me.say(&i, &format!("failed: {why}"));
                     }
@@ -327,7 +332,7 @@ impl Downloads {
             .truncate(!resuming)
             .open(&tmp)
             .await
-            .with_context(|| format!("Cannot write to {}", tmp.display()))?;
+            .map_err(|e| if e.raw_os_error() == Some(5) { anyhow::anyhow!(fsx::HELD) } else { anyhow::Error::new(e).context(format!("Cannot write to {}", tmp.display())) })?;
         let mut stream = resp.bytes_stream();
         let (mut tick, mut mark) = (Instant::now(), have);
         loop {
@@ -435,6 +440,29 @@ mod tests {
         assert_eq!(std::fs::read_to_string(got.path).unwrap(), "the mod");
         assert!(looked.recv().unwrap().starts_with("get /repos/ann/mod/releases/tags/v1 "));
         assert!(asked.recv().unwrap().contains("accept: application/octet-stream"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_file_windows_will_not_let_palm_write_is_explained() {
+        use crate::net::tests::{ok, stand_in};
+        let t = tempfile::tempdir().unwrap();
+        let (host, _asked) = stand_in(vec![ok("the mod")]);
+        let net = Net::new(t.path().join("cache"), None).unwrap();
+        let all = Downloads::new(t.path().join("downloads.json"), Arc::new(net), Box::new(|_| {})).unwrap();
+        // A folder in its place is refused with the same "Access is denied" as a blocked file.
+        std::fs::create_dir(t.path().join("mod.zip.part")).unwrap();
+        all.items.lock().unwrap().push(Item {
+            id: "1".into(), info: ModInfo::default(), version: None, file: "mod.zip".into(), url: format!("http://{host}/mod.zip"), path: t.path().join("mod.zip"),
+            sha256: None, size: 0, received: 0, state: State::Queued, error: None, speed: 0, etag: None, added: String::new(),
+        });
+        all.start("1");
+        for _ in 0..200 {
+            if !matches!(all.get("1").unwrap().state, State::Queued | State::Active) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(all.get("1").unwrap().error.as_deref(), Some(fsx::HELD));
     }
 
     #[tokio::test(flavor = "multi_thread")]

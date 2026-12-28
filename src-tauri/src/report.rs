@@ -265,7 +265,12 @@ pub fn make(s: &App, draft: Draft, window: &[String]) -> Made {
         if let Some((_, text)) = saves::last_crash_text(&s.titles(r)).filter(|(at, _)| crate::net::unix().saturating_sub(*at) < FRESH) {
             add("game-crash.log", &text);
         }
-        add("vise.log", end(&or_nothing(&r.dir.join("vise.log")), 40_000));
+        let log = r.dir.join("vise.log");
+        // Often from a game played long before the report: without its time it reads as the crash itself.
+        if let Some(at) = fs::metadata(&log).ok().and_then(|m| m.modified().ok()) {
+            let at = chrono::DateTime::<chrono::Local>::from(at).format("%Y-%m-%d %H:%M:%S");
+            add("vise.log", &format!("Last written {at}\n{}", end(&or_nothing(&log), 40_000)));
+        }
     }
 
     let memory = sysinfo::System::new_with_specifics(sysinfo::RefreshKind::nothing().with_memory(sysinfo::MemoryRefreshKind::nothing().with_ram())).map(|x| x.total_memory() >> 20).ok();

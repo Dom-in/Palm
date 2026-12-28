@@ -14,6 +14,7 @@ function Row({ i }: { i: Item }) {
   const act = (a: "start" | "pause" | "cancel") => void s.attempt(() => api.downloadAction(i.id, a));
   const pct = i.size ? Math.min(100, (i.received / i.size) * 100) : 0;
   const done = i.state === "done";
+  const blocked = /^Windows (Security|would not let Palm save)/.test(i.error ?? "");
   const here = s.installed.some((m) => m.record.info.uid === i.info.uid && m.record.version === i.version);
   const status = {
     queued: t("Waiting for its turn"),
@@ -44,11 +45,11 @@ function Row({ i }: { i: Item }) {
             {t("Resume")}
           </Button>
         )}
-        {i.state === "failed" && i.error?.startsWith("Windows Security") && (
+        {i.state === "failed" && blocked && (
           // Installing again brings the window where the user can allow the file.
           <Button onClick={() => void s.attempt(() => api.openProtectionHistory())}>{t("Open Protection history")}</Button>
         )}
-        {i.state === "failed" && !i.error?.startsWith("Windows Security") && (
+        {i.state === "failed" && !blocked && (
           <Button kind="quiet" onClick={() => s.report({ category: "download", title: t("{name} could not be downloaded", { name: i.info.name }), error: i.error ?? "" })}>
             {t("Report this problem")}
           </Button>

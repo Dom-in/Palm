@@ -176,6 +176,7 @@ export const de: Record<string, string> = {
   "A separate program, not the mod": "Ein eigenes Programm, nicht die Mod",
   "This is not VISE": "Das ist nicht VISE",
   "This is not VISE itself but another program of its author. Your runner needs VISE-Runner-Bundle.": "Das ist nicht VISE selbst, sondern ein anderes Programm des Autors. Dein Runner braucht das VISE-Runner-Bundle.",
+  "Windows would not let Palm save this file. Usually a security program blocks it because it takes the file for a threat. Look in its history or quarantine, and allow the file there only if you trust the mod's author. Then retry.": "Windows hat Palm diese Datei nicht speichern lassen. Meist sperrt sie ein Sicherheitsprogramm, weil es sie für eine Bedrohung hält. Sieh in dessen Verlauf oder Quarantäne nach und lass die Datei dort nur zu, wenn du dem Autor der Mod vertraust. Versuch es dann noch einmal.",
   "A file of this mod was changed or locked right after Palm unpacked it, so nothing was installed. This is usually an antivirus. Look in its history or quarantine, and allow the file there only if you trust the mod's author. Then install the mod again.": "Eine Datei dieser Mod wurde gleich nach dem Entpacken geändert oder gesperrt, deshalb wurde nichts installiert. Meist ist das ein Virenschutz. Sieh in seinem Verlauf oder seiner Quarantäne nach und lass die Datei dort nur zu, wenn du dem Autor der Mod vertraust. Installiere die Mod danach noch einmal.",
   "Palm leaves 1 file out": "Palm lässt 1 Datei weg",
   "Palm leaves {n} files out": "Palm lässt {n} Dateien weg",
@@ -2353,6 +2354,9 @@ export const de: Record<string, string> = {
 
 /** Texts with variable parts that come from the app's core: the English pattern, then the German with $1, $2. */
 export const patterns: [RegExp, string][] = [
+  [/^(.+?) took too long to answer, and Palm tried several times\. Your connection to this site is slow or blocked\. Retry later, or download the file in your browser and drop it on Palm's window\.$/, "$1 hat zu lange nicht geantwortet, auch nach mehreren Versuchen. Deine Verbindung zu dieser Seite ist langsam oder gesperrt. Versuch es später noch einmal, oder lade die Datei im Browser herunter und zieh sie auf Palms Fenster."],
+  [/^(.+?) took too long to answer$/, "$1 hat zu lange nicht geantwortet"],
+  [/^Nothing was changed: every file was put back: (?:Replacing|Removing) (.+)\. Close this first, it uses the file: (.+): (.+)$/, "Es wurde nichts geändert, alle Dateien liegen wieder wie vorher. Palm konnte $1 nicht ersetzen, weil die Datei benutzt wird. Schließ zuerst: $2. ($3)"],
   [/^Could not reach (.+?)\. Check your internet connection, and whether your internet provider or a security program blocks this site\.$/, "$1 ist nicht erreichbar. Prüf deine Internetverbindung und ob dein Internetanbieter oder ein Sicherheitsprogramm diese Seite sperrt."],
   [/^(.+) and (.+) already share one saves folder$/, "$1 und $2 nutzen schon denselben Spielstand-Ordner"],
   [/^No (Vodka|Shadder|LMB|Suspect) test results$/, "Keine Testergebnisse für $1"],

@@ -720,6 +720,7 @@ export const zh: Record<string, string> = {
   "A separate program, not the mod": "这是独立程序，不是模组",
   "This is not VISE": "这不是 VISE",
   "This is not VISE itself but another program of its author. Your runner needs VISE-Runner-Bundle.": "这不是 VISE 本身，而是其作者的另一个程序。你的运行器需要的是 VISE-Runner-Bundle。",
+  "Windows would not let Palm save this file. Usually a security program blocks it because it takes the file for a threat. Look in its history or quarantine, and allow the file there only if you trust the mod's author. Then retry.": "Windows 不允许 Palm 保存这个文件。这通常是因为安全软件把它当成威胁而拦截了。请查看安全软件的历史记录或隔离区，只有在你信任模组作者时才在那里允许该文件，然后重试。",
   "A file of this mod was changed or locked right after Palm unpacked it, so nothing was installed. This is usually an antivirus. Look in its history or quarantine, and allow the file there only if you trust the mod's author. Then install the mod again.": "Palm 刚解压完，这个模组的一个文件就被更改或锁定了，所以没有安装任何内容。这通常是杀毒软件造成的。请查看它的历史记录或隔离区，只有在你信任模组作者时才在那里允许该文件，然后重新安装模组。",
   "Palm leaves 1 file out": "Palm 会略过 1 个文件",
   "Palm leaves {n} files out": "Palm 会略过 {n} 个文件",
@@ -2358,6 +2359,10 @@ export const zh: Record<string, string> = {
 
 // 中文大多不需要按原文正则改写；未命中时由英文原文直出。
 export const patterns: [RegExp, string][] = [
+  [/^(.+?) took too long to answer, and Palm tried several times\. Your connection to this site is slow or blocked\. Retry later, or download the file in your browser and drop it on Palm's window\.$/, "$1 响应超时，Palm 已重试多次。你与该网站的连接很慢或被屏蔽。请稍后重试，或在浏览器中下载该文件，然后把它拖到 Palm 窗口上。"],
+  [/^(.+?) took too long to answer$/, "$1 响应超时"],
+  [/^Nothing was changed: every file was put back: (?:Replacing|Removing) (.+)\. Close this first, it uses the file: (.+): (.+)$/, "没有更改任何内容，所有文件都已恢复原样。Palm 无法替换 $1，因为它正在被使用。请先关闭：$2。（$3）"],
+  [/^Nothing was changed: every file was put back: (?:Replacing|Removing) (.+)\. Is (?:this program|the game or its launcher) still open\?: (.+)$/, "没有更改任何内容，所有文件都已恢复原样。Palm 无法替换 $1：有其他程序正在使用它，通常是游戏或它的启动器。请关闭后再试。（$2）"],
   [/^LMB was updated to (.+), but the game still runs on its (.+) engine\. Open LMB's launcher and finish Native Setup once\.$/, "LMB 已更新到 $1，但游戏仍在使用 $2 引擎。请打开 LMB 的启动器并完成一次 Native Setup。"],
   [/^Could not reach (.+?)\. Check your internet connection, and whether your internet provider or a security program blocks this site\.$/, "无法连接 $1。请检查网络连接，以及你的网络运营商或安全软件是否屏蔽了该网站。"],
 ];

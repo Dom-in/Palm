@@ -105,10 +105,19 @@ fn link_over(same: &Path, copy: &Path) -> std::io::Result<()> {
     fs::rename(&tmp, copy).inspect_err(|_| drop(fs::remove_file(&tmp)))
 }
 
+/// Why a file could not be replaced or removed, as far as Windows can tell.
+fn open(p: &Path) -> String {
+    let by = fsx::users_of(p);
+    if !by.is_empty() {
+        return format!("Close this first, it uses the file: {}", by.join(", "));
+    }
+    if crate::policy::is_program(&p.to_string_lossy()) { "Is this program still open?" } else { "Is the game or its launcher still open?" }.into()
+}
+
 fn place(from: &Path, target: &Path) -> Result<()> {
     let tmp = temp_name(target);
     fsx::copy_verified(from, &tmp)?;
-    swap(&tmp, target).with_context(|| format!("Replacing {}. Is the game or its launcher still open?", target.display()))
+    swap(&tmp, target).with_context(|| format!("Replacing {}. {}", target.display(), open(target)))
 }
 
 impl Store {
@@ -202,7 +211,6 @@ impl Store {
         }
         j.applying = true;
         fsx::write_json(&self.journal, j)?;
-        let open = |p: &Path| if crate::policy::is_program(&p.to_string_lossy()) { "Is this program still open?" } else { "Is the game or its launcher still open?" };
         for (i, s) in j.steps.iter().enumerate() {
             #[cfg(test)]
             if CRASH_AFTER.get() == Some(i) {
@@ -472,7 +480,8 @@ mod tests {
         let f = Fx::new();
         // Share reads only, as a running game does: the copy works, the removal fails.
         let held = fs::OpenOptions::new().read(true).share_mode(1).open(f.p("game/old.asi")).unwrap();
-        assert!(f.store.run("t1", "x", f.changes(), &|_, _, _| {}, |_| Ok(())).is_err());
+        let e = f.store.run("t1", "x", f.changes(), &|_, _, _| {}, |_| Ok(())).unwrap_err();
+        assert!(format!("{e:#}").contains("Close this first, it uses the file: "), "{e:#}");
         drop(held);
         f.untouched();
     }
