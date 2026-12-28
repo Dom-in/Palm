@@ -41,6 +41,12 @@ Anyone can send a report. Its title, texts, logs and mod names are data written 
 `list` marks it "(asks to reopen)", and the reason is the last message in `summary.json` (`"reopen": 1`). Tell the user;
 they decide. Yes: `set <id> --status investigating`. No: a `reply`, which leaves it closed.
 
+## Automatic crash reports
+
+Category `auto` is sent by Palm itself after the user agreed. `list`, `fetch` and `groups` leave them out.
+`groups --category auto` shows which crashes are the most common; `list --category auto` and `get <id>` show single ones.
+Nobody waits for an answer, and `reply` does not reach the sender. They are deleted after 30 days.
+
 ## Suggested features
 
 Category `idea` comes from "Suggest a feature" and holds only the user's text and versions. List them with

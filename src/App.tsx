@@ -27,13 +27,14 @@ import { DeckKeeper } from "./pages/StreamDeck";
 import { Finder } from "./pages/Finder";
 import { Notes } from "./pages/Notes";
 import { VodkaWarning } from "./pages/Vodka";
+import { CrashReports } from "./pages/CrashReports";
 import { Legal } from "./pages/Legal";
 import { Runners } from "./pages/Runners";
 import { AskAi, type AiCase } from "./pages/AskAi";
-import { Report } from "./pages/Report";
+import { crashDraft, Report } from "./pages/Report";
 import { Suggest } from "./pages/Suggest";
 import { Inbox, InboxGuide } from "./pages/Inbox";
-import { note, reported } from "./problems";
+import { note, reported, setReported } from "./problems";
 
 // The look chosen last time, so the start screen has it before the settings are read.
 const LOOK = "palm.look";
@@ -350,7 +351,14 @@ export function App() {
         setBoot(b);
         setStage("ready");
         void api.reportState().then(({ crash }) => {
-          if (crash && !reported(b.version, crash)) toast(t("Palm ran into an error last time."), true, undefined, { category: "crash", error: crash });
+          if (!crash || reported(b.version, crash)) return;
+          // The user agreed to that. If it cannot be sent now, it waits like any other report.
+          if (b.settings.crashReports)
+            void api
+              .reportMake({ ...crashDraft("Palm crashed"), error: crash }, [])
+              .then(api.reportSend)
+              .then(() => setReported(b.version, crash), () => {});
+          else toast(t("Palm ran into an error last time."), true, undefined, { category: "crash", error: crash });
         }, () => {});
         if (b.settings.startupNotice) setLegal(true);
         if (b.showNotes) setNotes("update");
@@ -651,6 +659,8 @@ export function App() {
     );
 
   const active = items.filter((i) => i.state === "active" || i.state === "queued").length;
+  /** Something is in front of the window, so nothing else is asked now. */
+  const covered = vodka || legal || !!notes || inbox || suggesting || !!reporting || finding || !!ask || !!ai || updating;
   const answers = mail?.chats.reduce((all, c) => all + unread(c), 0) ?? 0;
   const count: Partial<Record<Page, number>> = { downloads: active,
     // Every update that waits: mods, mods kept at their version, and VISE or ViceHook put there by hand.
@@ -801,7 +811,7 @@ export function App() {
       )}
       {ask && <AskDialog key={ask.review?.token ?? ask.uid} ask={ask} />}
       {ai && <AskAi c={ai} onClose={() => setAi(null)} />}
-      {guide === "wanted" && anySent && boot.settings.onboarded && !(vodka || legal || notes || inbox || suggesting || reporting || finding || ask || ai || updating) && (
+      {guide === "wanted" && anySent && boot.settings.onboarded && boot.settings.crashReports !== null && !covered && (
         <InboxGuide
           onOpen={() => openInbox("opened")}
           onClose={() => {
@@ -839,6 +849,7 @@ export function App() {
           }}
         />
       )}
+      {boot?.settings.crashReports === null && boot.settings.onboarded && !covered && <CrashReports onAnswer={(crashReports) => void store?.attempt(async () => setBoot(await api.saveSettings({ ...boot.settings, crashReports })))} />}
       {dragging && (
         <div className="drop" role="status">
           <Download size={40} />

@@ -83,6 +83,10 @@ pub struct Settings {
     pub notes: BTreeMap<String, String>,
     /// Time of the last crash report the user dismissed.
     pub seen_crash: u64,
+    /// Crash reports may be sent by themselves. None until the user answered.
+    pub crash_reports: Option<bool>,
+    /// Only a game crash after this time is sent: the user's yes, or the last one sent.
+    pub crash_from: u64,
     /// Other runners set up before, such as Shadder beside Vodka, with their own folders.
     pub targets: Vec<Target>,
     /// Runners the user called a test build (true) or a stable one (false), by lower-case exe path.
@@ -180,6 +184,8 @@ impl Default for Settings {
             lists: BTreeMap::new(),
             notes: BTreeMap::new(),
             seen_crash: 0,
+            crash_reports: None,
+            crash_from: 0,
             targets: vec![],
             test_runners: BTreeMap::new(),
             move_skipped: None,
@@ -344,7 +350,7 @@ impl App {
     fn installed(&self, uid: &str) -> Result<bool> {
         Ok(self.library.load()?.iter().any(|r| r.info.uid == uid))
     }
-    fn save_settings(&self, s: Settings) -> Result<()> {
+    pub(crate) fn save_settings(&self, s: Settings) -> Result<()> {
         fsx::write_json(&self.data.join("settings.json"), &s)?;
         *lock(&self.settings) = s;
         Ok(())
@@ -827,6 +833,9 @@ fn save_settings(s: Tauri<App>, settings: Settings) -> Res<Boot> {
         new.links = old.links.clone();
         // The window may still hold the settings from before it was read.
         new.seen_vodka |= old.seen_vodka;
+        // What happened before the yes is not sent.
+        let agreed = new.crash_reports == Some(true) && old.crash_reports != Some(true);
+        new.crash_from = if agreed { crate::net::unix() } else { old.crash_from };
         // Switching runner keeps the old one, with its own folders, and brings back the new one's.
         new.targets = old.targets.clone();
         if new.runner_exe.as_ref() != old.runner_exe.as_ref() {
@@ -3390,6 +3399,7 @@ fn watch_sessions(app: &AppHandle) {
             logs.extend(launcher().and_then(|l| sessions::vodka(&l.path.parent()?.join("logs/launcher.log"))));
             next = sessions::later(next, logs);
         }
+        let first = !watched;
         watched = true;
         let turned = next.as_ref().map(|n| (n.start, n.live)) != last.as_ref().map(|l| (l.start, l.live)) || next.as_ref().is_some_and(|n| !n.live && last.as_ref() != Some(n));
         if let Some(n) = next.as_ref().filter(|n| turned || (n.live && now >= written + 60)) {
@@ -3400,6 +3410,12 @@ fn watch_sessions(app: &AppHandle) {
         }
         if turned {
             let _ = app.emit("played", ());
+        }
+        // The game has just ended, or may have crashed while Palm was closed.
+        let live = next.as_ref().is_some_and(|n| n.live);
+        if !live && (turned || first) {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move { report::send_crash(&app.state::<App>()).await });
         }
         last = next;
         std::thread::sleep(sessions::EVERY);

@@ -5128,6 +5128,9 @@ textarea {
   gap: 11px;
   padding: 7px 0;
 }
+.report-files.shown li {
+  grid-template-columns: minmax(0, 1fr);
+}
 .report-files input {
   margin-top: 4px;
 }

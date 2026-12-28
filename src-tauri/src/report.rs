@@ -35,6 +35,8 @@ fn inbox() -> String {
 
 /// The longest text of one file. The end is kept: that is where it went wrong.
 const FILE_MOST: usize = 120_000;
+/// The category of crash reports Palm sends by itself, once the user agreed to that.
+const AUTO: &str = "auto";
 /// How long a crash report stays of interest.
 const FRESH: u64 = 7 * 86_400;
 
@@ -381,11 +383,14 @@ async fn deliver(s: &App, url: &str, m: &Made) -> Result<Sent> {
     match post(&s.net.client, url, m).await {
         Ok(id) => {
             let done = brief(m, &id);
-            let mut all = sent(&s.data);
-            all.retain(|x| x.key != done.key);
-            all.insert(0, done.clone());
-            all.truncate(50);
-            fsx::write_json(&s.data.join("reports.json"), &all)?;
+            // The list is for reports someone wrote: it leads to the inbox, where answers wait.
+            if m.draft.category != AUTO {
+                let mut all = sent(&s.data);
+                all.retain(|x| x.key != done.key);
+                all.insert(0, done.clone());
+                all.truncate(50);
+                fsx::write_json(&s.data.join("reports.json"), &all)?;
+            }
             let _ = fs::remove_file(&file);
             say(&s.data, &format!("Sent report {id}"));
             Ok(done)
@@ -430,11 +435,49 @@ async fn mail(s: &App, url: &str) -> Mail {
     Mail { sent, chats, error }
 }
 
+/// The report of a game crash since the user agreed to send them, once for each crash.
+fn crash_report(s: &App) -> Result<Option<Made>> {
+    let set = s.settings_now();
+    if set.crash_reports != Some(true) {
+        return Ok(None);
+    }
+    let Some(r) = s.runner()? else { return Ok(None) };
+    let new = |at: u64| at > set.crash_from && crate::net::unix().saturating_sub(at) < FRESH;
+    let Some((at, text)) = saves::last_crash_text(&s.titles(&r)).filter(|(at, _)| new(*at)) else { return Ok(None) };
+    // Noted first, so a crash that cannot be sent is not tried forever.
+    let mut set = s.settings_now();
+    set.crash_from = at;
+    s.save_settings(set)?;
+    let error = text.lines().find(|l| l.contains("unhandled exception")).unwrap_or_default().trim().to_owned();
+    // The same crash has the same key, so the inbox keeps it once.
+    let key = hex::encode(&Sha256::digest(&text)[..16]);
+    let mut m = make(s, Draft { key, title: "The game crashed".into(), category: AUTO.into(), frequency: "once".into(), error, ..Default::default() }, &[]);
+    // Its place in the game's code tells one crash from another, and `fingerprint` leaves numbers out.
+    if !m.draft.error.is_empty() {
+        m.fingerprint = hex::encode(&Sha256::digest(&m.draft.error)[..8]);
+    }
+    Ok(Some(tidy(m)))
+}
+
+pub async fn send_crash(s: &App) {
+    match crash_report(s) {
+        // Without a connection it waits like any other report.
+        Ok(Some(m)) => drop(deliver(s, &inbox(), &m).await),
+        Ok(None) => {}
+        Err(e) => say(&s.data, &format!("No crash report could be made: {e:#}")),
+    }
+}
+
 /// Send what waits. The user already said yes to each of these.
 pub async fn send_waiting(s: &App) -> usize {
     let url = inbox();
     let mut left = 0;
     for m in if url.is_empty() { vec![] } else { waiting(&s.data) } {
+        // The user has taken back the yes since.
+        if m.draft.category == AUTO && s.settings_now().crash_reports != Some(true) {
+            let _ = outbox(&s.data, &m.draft.key).map(fs::remove_file);
+            continue;
+        }
         left += usize::from(deliver(s, &url, &m).await.is_err());
     }
     left
@@ -640,6 +683,48 @@ mod tests {
         assert!(told.contains("broke at token=<removed>") && !told.contains('\n'), "{told}");
         assert!(or_nothing(&t.path().join("crash.log")).contains(concat!("Palm ", env!("CARGO_PKG_VERSION"))));
         assert_eq!(crashed(t.path()), Some(told), "the same error now and after the next start");
+    }
+
+    #[tokio::test]
+    async fn a_game_crash_is_sent_by_itself_once_and_only_after_a_yes() {
+        let t = tempfile::tempdir().unwrap();
+        let s = app(t.path());
+        let exe = t.path().join("vodka/vodka.exe");
+        let title = t.path().join("vodka/data").join(saves::TITLE);
+        fs::create_dir_all(&title).unwrap();
+        fs::write(&exe, "").unwrap();
+        let now = crate::net::unix();
+        let crash = |at: u64, place: &str| {
+            let old = or_nothing(&title.join("crashes.log"));
+            fs::write(title.join("crashes.log"), format!("{old}unix time {at}, process 7\nlarp: unhandled exception 0xc0000005 at game.dll+{place}\n")).unwrap();
+        };
+        let set = |yes, from| s.save_settings(app::Settings { runner_exe: Some(exe.clone()), crash_reports: yes, crash_from: from, ..s.settings_now() }).unwrap();
+        crash(now - 50, "0x10");
+        for no in [None, Some(false)] {
+            set(no, 0);
+            assert!(crash_report(&s).unwrap().is_none(), "{no:?} is no yes");
+        }
+        set(Some(true), now - 40);
+        assert!(crash_report(&s).unwrap().is_none(), "from before the yes");
+        crash(now - 30, "0x10");
+        let first = crash_report(&s).unwrap().unwrap();
+        assert_eq!((first.draft.category.as_str(), first.draft.error.as_str()), (AUTO, "larp: unhandled exception 0xc0000005 at game.dll+0x10"));
+        assert!(first.files["game-crash.log"].starts_with(&format!("unix time {}", now - 30)));
+        assert!(first.files["report.json"].contains(&first.fingerprint) && outbox(&s.data, &first.draft.key).is_ok());
+        assert!(crash_report(&s).unwrap().is_none(), "once");
+        crash(now - 20, "0x10");
+        let same = crash_report(&s).unwrap().unwrap();
+        crash(now - 10, "0x20");
+        let other = crash_report(&s).unwrap().unwrap();
+        assert!(same.fingerprint == first.fingerprint && same.draft.key != first.draft.key && other.fingerprint != first.fingerprint);
+
+        deliver(&s, &answer("201 Created", r#"{"id":"P-22222222"}"#), &first).await.unwrap();
+        assert!(sent(&s.data).is_empty() && waiting(&s.data).is_empty(), "not among the reports someone wrote");
+        assert!(deliver(&s, "http://127.0.0.1:1", &same).await.is_err());
+        assert_eq!(waiting(&s.data).len(), 1);
+        set(Some(false), 0);
+        assert_eq!(send_waiting(&s).await, 0);
+        assert!(waiting(&s.data).is_empty(), "not sent after a no");
     }
 
     /// Answers one request with this status and body.

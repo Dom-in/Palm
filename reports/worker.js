@@ -3,7 +3,7 @@
 // with the key Palm made for that report. Everything else needs the developer's key.
 import { page } from "./dashboard.js";
 
-const CATEGORIES = ["crash", "install", "download", "runner", "compatibility", "ui", "performance", "other", "idea"];
+const CATEGORIES = ["crash", "install", "download", "runner", "compatibility", "ui", "performance", "other", "idea", "auto"];
 const FREQUENCIES = ["once", "sometimes", "always"];
 const GOING = ["new", "investigating", "fixing"];
 /** Any other status closes a report: its sender can read it, but only write to ask for it to be opened again. */
@@ -16,6 +16,10 @@ const MOST = 1_500_000;
 const FILES = 12;
 /** Reports a day from everyone together, so a flood cannot fill the database. */
 const DAILY = 300;
+/** Crash reports Palm sends by itself (category "auto") are counted apart, so they never keep out what someone wrote.
+ *  They go after this many days. */
+const AUTO_DAILY = 300;
+const AUTO_DAYS = 30;
 /** The longest message, and the most about one report. */
 const MESSAGE = 2000;
 const MESSAGES = 200;
@@ -84,8 +88,10 @@ async function submit(request, env) {
   const files = Object.entries(r.files ?? {});
   if (files.length > FILES || !files.every(([name, v]) => /^[a-z][a-z-]{0,40}\.(json|log)$/.test(name) && typeof v === "string")) throw new Refused(400, "Unknown files");
   const at = new Date().toISOString();
-  const { n } = await env.DB.prepare("SELECT COUNT(*) AS n FROM reports WHERE at >= ?").bind(new Date(Date.now() - 86_400_000).toISOString()).first();
-  if (n >= DAILY) throw new Refused(429, "The inbox is full for today. Try again tomorrow.");
+  const ago = (days) => new Date(Date.now() - days * 86_400_000).toISOString();
+  const auto = r.category === "auto";
+  const { n } = await env.DB.prepare(`SELECT COUNT(*) AS n FROM reports WHERE at >= ? AND category ${auto ? "=" : "<>"} 'auto'`).bind(ago(1)).first();
+  if (n >= (auto ? AUTO_DAILY : DAILY)) throw new Refused(429, "The inbox is full for today. Try again tomorrow.");
   const packed = await squeeze(JSON.stringify(Object.fromEntries(files)), new CompressionStream("gzip"));
   // Letters and digits that are not mixed up when read out.
   const id = "P-" + [...crypto.getRandomValues(new Uint8Array(8))].map((b) => "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"[b % 32]).join("");
@@ -102,6 +108,7 @@ async function submit(request, env) {
     if (!twin) throw e;
     return json({ id: twin.id });
   }
+  if (auto) await drop("id IN (SELECT id FROM reports WHERE category = 'auto' AND at < ?)", ago(AUTO_DAYS), env);
   return json({ id }, 201);
 }
 
@@ -132,6 +139,7 @@ async function list(url, env) {
     where.push("(" + ["id", "title", "description", "error", "runner"].map((k) => `instr(lower(${k}), ?) > 0`).join(" OR ") + ")");
     values.push(...Array(5).fill(q.get("q").toLowerCase()));
   }
+  if (!q.get("category")) where.push("category <> 'auto'");
   const most = Math.min(Math.max(Number(q.get("limit")) || 100, 1), 500);
   const twins = "(SELECT COUNT(*) FROM reports t WHERE t.fingerprint = r.fingerprint AND r.fingerprint <> '') AS same";
   const answered = "(SELECT seen FROM messages m WHERE m.id = r.id AND m.dev = 1 ORDER BY n DESC LIMIT 1) AS answerSeen";
@@ -142,8 +150,9 @@ async function list(url, env) {
 }
 
 /** Reports of the same error together: how many, in which Palm versions, and what fixed it. */
-async function groups(env) {
-  const { results } = await env.DB.prepare(`SELECT ${FACTS} FROM reports WHERE fingerprint <> '' ORDER BY at DESC LIMIT 5000`).all();
+async function groups(url, env) {
+  const auto = url.searchParams.get("category") === "auto";
+  const { results } = await env.DB.prepare(`SELECT ${FACTS} FROM reports WHERE fingerprint <> '' AND category ${auto ? "=" : "<>"} 'auto' ORDER BY at DESC LIMIT 5000`).all();
   const all = new Map();
   for (const r of results) {
     if (!all.has(r.fingerprint)) all.set(r.fingerprint, { fingerprint: r.fingerprint, title: r.title, error: r.error, category: r.category, count: 0, open: 0, first: r.at, last: r.at, versions: [], ids: [], fixes: [] });
@@ -243,8 +252,11 @@ async function change(id, request, env) {
   return one(id, env);
 }
 
+/** Reports with everything that belongs to them. The reports go last: `where` may look for them. */
+const drop = (where, value, env) => env.DB.batch(["bundles", "notes", "messages", "reopens", "reports"].map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE ${where}`).bind(value)));
+
 async function remove(id, env) {
-  const [gone] = await env.DB.batch(["reports", "bundles", "notes", "messages", "reopens"].map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE id = ?`).bind(id)));
+  const gone = (await drop("id = ?", id, env)).at(-1);
   if (!gone.meta.changes) throw new Refused(404, "There is no such report");
   return json({ deleted: id });
 }
@@ -259,7 +271,7 @@ async function answer(request, env) {
   if (!path.startsWith("/v1/")) throw new Refused(404, "Nothing here");
   if (!(await allowed(request, env))) throw new Refused(401, "The developer key is missing or wrong");
   if (path === "/v1/reports" && method === "GET") return list(url, env);
-  if (path === "/v1/groups" && method === "GET") return groups(env);
+  if (path === "/v1/groups" && method === "GET") return groups(url, env);
   const id = /^\/v1\/reports\/(P-[0-9A-Z]{8})$/.exec(path)?.[1];
   const about = /^\/v1\/reports\/(P-[0-9A-Z]{8})\/(messages|seen)$/.exec(path);
   if (about && method === "POST") return answerReport(about[1], about[2], request, env);

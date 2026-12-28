@@ -911,6 +911,16 @@ export const zh: Record<string, string> = {
   "Log": "日志",
   "Source code": "源代码",
   "Report a problem": "反馈问题",
+  "Help fix crashes?": "帮忙修复崩溃？",
+  "No thanks": "不用了",
+  "Yes, send crash reports": "好，发送崩溃报告",
+  "Send crash reports": "发送崩溃报告",
+  "When the game or Palm crashes, Palm sends a report to its developer by itself. Off unless you said yes.": "游戏或 Palm 崩溃时，Palm 会自动把报告发给开发者。只有你同意后才会开启。",
+  "When the game or Palm crashes, Palm can send a report to its developer by itself. That never happens without your yes.": "游戏或 Palm 崩溃时，Palm 可以自动把报告发给开发者。没有你的同意，绝不会发送。",
+  "It holds the crash report, the logs of Palm and VISE, your mods and runners, your Windows version, memory, Palm settings and folder paths. User names, email addresses and passwords are removed where Palm recognises them. Saves, screenshots and mod files are never sent.": "报告包含崩溃记录、Palm 和 VISE 的日志、你的模组和运行器、Windows 版本、内存大小、Palm 设置和文件夹路径。Palm 能识别出的用户名、邮箱地址和密码都会去掉。存档、截图和模组文件绝不会发送。",
+  "Reports go to a private inbox at Cloudflare that only Palm's developer can read, and are deleted after about 30 days. You can change your answer at any time under Settings, About Palm.": "报告会发到 Cloudflare 上的私人收件箱，只有 Palm 的开发者能看，大约 30 天后删除。你随时可以在设置 → 关于 Palm 里更改选择。",
+  "Show an example report": "查看示例报告",
+  "Made from this PC just now. It is not sent.": "刚刚在这台电脑上生成，不会发送。",
 
   // —— 补充：帮助中心 / 常见问题 ——
   "Getting started": "上手入门",

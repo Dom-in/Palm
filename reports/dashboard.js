@@ -46,7 +46,7 @@ textarea { width: 100%; min-height: 70px; } summary { cursor: pointer; padding: 
 "use strict";
 const $ = (id) => document.getElementById(id);
 const NAMES = { new: "New", investigating: "Investigating", fixing: "Fix in progress", resolved: "Resolved", fixed: "Fixed", unresolved: "Unresolved", closed: "Closed" };
-const CATS = { crash: "Application crash", install: "Mod installation", download: "Download", runner: "Runner", compatibility: "Compatibility", ui: "Interface", performance: "Performance", other: "Other", idea: "Feature suggestion" };
+const CATS = { crash: "Application crash", install: "Mod installation", download: "Download", runner: "Runner", compatibility: "Compatibility", ui: "Interface", performance: "Performance", other: "Other", idea: "Feature suggestion", auto: "Automatic crash report" };
 for (const k in CATS) $("category").append(new Option(CATS[k], k));
 let open = "", asked = 0;
 function el(tag, text, more) { const e = document.createElement(tag); if (text) e.textContent = text; return Object.assign(e, more || {}); }

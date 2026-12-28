@@ -219,8 +219,9 @@ When an install runs into a problem, "Ask an AI" prepares a request with what yo
 
 "Report a problem" is in the Help Center, in Settings > About Palm, in the search, and on messages about failed installs, failed downloads and crashes. You write what went wrong, and Palm adds its log, the errors it noted, your runners, your mods and their versions, and your settings and folders.
 
-- You see every file of the report before it is sent and can leave files out. Nothing is sent by itself. Palm only tries again to send a report you already sent when there was no connection.
+- You see every file of the report before it is sent and can leave files out. Palm only tries again to send a report you already sent when there was no connection.
 - Passwords, keys, cookies, sign-ins, email addresses and user names are removed where Palm recognises them. It looks for patterns, so read the report yourself too. Your files, saves, lists and notes are never part of it.
+- Palm asks once whether it may send a report by itself when the game or Palm crashes. Without your yes it never does. You can change your answer in Settings > About Palm. These reports hold the same files, are cleaned the same way, and are deleted after about 30 days.
 - A sent report can be read by Palm's developer only. You can also save the report as a file instead of sending it.
 
 **Suggest a feature**, the light bulb in the side bar, sends an idea to the same place. Only your text and the versions of Palm, Windows and your runner go with it.

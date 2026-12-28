@@ -1115,6 +1115,16 @@ export const de: Record<string, string> = {
   "Log": "Protokoll",
   "Source code": "Quellcode",
   "Report a problem": "Problem melden",
+  "Help fix crashes?": "Beim Beheben von Abstürzen helfen?",
+  "No thanks": "Nein danke",
+  "Yes, send crash reports": "Ja, Absturzberichte senden",
+  "Send crash reports": "Absturzberichte senden",
+  "When the game or Palm crashes, Palm sends a report to its developer by itself. Off unless you said yes.": "Stürzt das Spiel oder Palm ab, schickt Palm von selbst einen Bericht an seinen Entwickler. Aus, solange du nicht zugestimmt hast.",
+  "When the game or Palm crashes, Palm can send a report to its developer by itself. That never happens without your yes.": "Stürzt das Spiel oder Palm ab, kann Palm von selbst einen Bericht an seinen Entwickler schicken. Ohne dein Ja passiert das nie.",
+  "It holds the crash report, the logs of Palm and VISE, your mods and runners, your Windows version, memory, Palm settings and folder paths. User names, email addresses and passwords are removed where Palm recognises them. Saves, screenshots and mod files are never sent.": "Er enthält den Absturzbericht, die Protokolle von Palm und VISE, deine Mods und Runner, deine Windows-Version, den Arbeitsspeicher, Palms Einstellungen und Ordnerpfade. Benutzernamen, E-Mail-Adressen und Passwörter werden entfernt, wo Palm sie erkennt. Spielstände, Screenshots und Mod-Dateien werden nie gesendet.",
+  "Reports go to a private inbox at Cloudflare that only Palm's developer can read, and are deleted after about 30 days. You can change your answer at any time under Settings, About Palm.": "Die Berichte gehen an ein privates Postfach bei Cloudflare, das nur Palms Entwickler lesen kann, und werden nach etwa 30 Tagen gelöscht. Deine Antwort kannst du jederzeit unter Einstellungen, Über Palm ändern.",
+  "Show an example report": "Beispielbericht zeigen",
+  "Made from this PC just now. It is not sent.": "Gerade auf diesem PC erstellt. Er wird nicht gesendet.",
 
   // Setup
   "Found through {how}, version {version}": "Gefunden über {how}, Version {version}",

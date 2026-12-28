@@ -22,7 +22,7 @@ const OFTEN: [string, string][] = [
   ["sometimes", en("Now and then")],
   ["always", en("Every time")],
 ];
-const FILES: Record<string, string> = {
+export const FILES: Record<string, string> = {
   "report.json": en("What you wrote, and the versions of Palm, Windows and your runner"),
   "application.log": en("What Palm did last, with errors and warnings"),
   "frontend.log": en("Errors of Palm's window"),
@@ -33,6 +33,9 @@ const FILES: Record<string, string> = {
   "runner-info.json": en("Your runners, their versions and problems"),
   "mod-info.json": en("Your mods, their versions, and warnings"),
 };
+
+/** What Palm sends by itself, once the user agreed to that. */
+export const crashDraft = (title: string): Draft => ({ key: crypto.randomUUID(), title, category: "auto", description: "", steps: "", expected: "", actual: "", frequency: "once", error: "" });
 
 export function Report({ start, repo, version, onClose }: { start: Partial<Draft>; repo: string; version: string; onClose: () => void }) {
   const [d, setD] = useState<Draft>(() => ({ key: crypto.randomUUID(), title: "", category: "", description: "", steps: "", expected: "", actual: "", frequency: "once", error: "", ...start }));

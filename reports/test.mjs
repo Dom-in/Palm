@@ -159,6 +159,22 @@ try {
   for (let n = 10; n < 312; n++) codes.push((await send(report(n)))[0]);
   assert.deepEqual([codes[0], codes.at(-1)], [201, 429]);
 
+  // Crash reports Palm sends by itself: apart from the others, with room of their own, and gone after a while.
+  const auto = (n) => send(report(n, { category: "auto", title: "The game crashed", fingerprint: "00000000000000bb" }));
+  const [there, { id: crash }] = await auto(400);
+  assert.equal(there, 201, "a full day of other reports does not keep it out");
+  assert.ok(!(await call("v1/reports?limit=500&status=open"))[1].reports.some((r) => r.category === "auto"));
+  assert.deepEqual((await call("v1/reports?category=auto"))[1].reports.map((r) => r.id), [crash]);
+  const together = async (q) => (await call(`v1/groups${q}`))[1].groups.map((g) => g.fingerprint);
+  assert.deepEqual([await together(""), await together("?category=auto")], [["00000000000000aa"], ["00000000000000bb"]]);
+  writeFileSync(config, JSON.stringify({ url, key: KEY }));
+  assert.match(await run("groups", "--category", "auto"), /^0{14}bb {2}1 reports/);
+  await env.DB.prepare("UPDATE reports SET at = ? WHERE id = ? OR key = ?").bind("2020-01-01T00:00:00.000Z", crash, String(10).padStart(32, "0")).run();
+  await auto(401);
+  assert.equal((await call(`v1/reports/${crash}`))[0], 404);
+  assert.equal((await env.DB.prepare("SELECT COUNT(*) AS n FROM bundles WHERE id = ?").bind(crash).first()).n, 0);
+  assert.equal((await env.DB.prepare("SELECT COUNT(*) AS n FROM reports WHERE at < '2021'").first()).n, 1, "what someone wrote stays");
+
   // The page holds no data and runs no script but its own.
   const page = await fetch(url);
   assert.match(page.headers.get("Content-Security-Policy"), /default-src 'none'; script-src 'nonce-/);

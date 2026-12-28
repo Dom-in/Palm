@@ -519,6 +519,9 @@ export function SettingsPage() {
               {t("Report a problem")}
             </Button>
           </Line>
+          <Line name={t("Send crash reports")} text={t("When the game or Palm crashes, Palm sends a report to its developer by itself. Off unless you said yes.")}>
+            <Switch on={set.crashReports === true} label={t("Send crash reports")} onChange={(v) => void save({ crashReports: v })} />
+          </Line>
           <MyReports onError={(e) => s.toast(e, true)} />
           <Line name={t("Log and diagnostics")} text={t("For reporting a problem. Your user folder name is left out of the diagnostics text.")}>
             <Button onClick={() => void api.log().then(setLog)}>{t("View log")}</Button>

@@ -99,6 +99,8 @@ export type Settings = {
   lists: Record<string, string[]>;
   notes: Record<string, string>;
   seenCrash: number;
+  /** Crash reports may be sent by themselves. Null until the user answered. */
+  crashReports: boolean | null;
   targets: { exe: string; modsDir: string | null; launcherExe: string | null }[];
   /** Show the notice about game files each time Palm starts. */
   startupNotice: boolean;

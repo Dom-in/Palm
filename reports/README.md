@@ -39,6 +39,8 @@ On another PC, copy `.palm-reports.json` there. To change the key, delete that f
 - Claude Code: "Check for new Palm reports, investigate the latest problems, and fix anything you can reproduce."
   It follows `.claude/skills/palm-reports`.
 - Suggested features: `node scripts/reports.mjs list --category idea`, or the category on the Worker's page.
+- Crash reports Palm sent by itself, after the user agreed, are kept apart: `node scripts/reports.mjs groups --category auto`
+  and `list --category auto`. They have their own daily limit, go after 30 days, and their senders see no chat, so do not reply.
 - By hand: `node scripts/reports.mjs`, or open the Worker's address and enter the key (`node scripts/reports.mjs key`).
 - Answer someone: `node scripts/reports.mjs reply <id> --text "..."`, or Reply on the Worker's page. They read it in
   Palm's Inbox, from the version that has one. `list` says whether they have read it.

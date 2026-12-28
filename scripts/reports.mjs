@@ -9,10 +9,11 @@ import { parseArgs } from "node:util";
 const HELP = `node scripts/reports.mjs <command>
 
   list [--status new|investigating|fixing|resolved|fixed|unresolved|closed|open|all] [--category c] [--version v] [--search text]
-                        open reports, newest first; suggested features are --category idea
+                        open reports, newest first; suggested features are --category idea;
+                        crash reports Palm sent by itself show only with --category auto
   get <id>...           save reports with their diagnostic files under .reports/<id>/
   fetch                 the same for every new report
-  groups                the same errors together, with their Palm versions and fixes
+  groups [--category auto]  the same errors together, with their Palm versions and fixes
   set <id>... [--status s] [--note text] [--fix commit] [--fixed-in version]
                         resolved, fixed, unresolved and closed end the chat: the sender can read it, but only ask to reopen it
   reply <id> --text "..."  write to whoever sent it; they read it in Palm's inbox. Only with the user's yes
@@ -86,7 +87,7 @@ const commands = {
     console.log(`${reports.length} new reports`);
   },
   async groups() {
-    const { groups } = await call("groups");
+    const { groups } = await call(`groups?${new URLSearchParams(o.category === "auto" ? { category: "auto" } : {})}`);
     for (const g of groups) {
       console.log(`${g.fingerprint}  ${g.count} reports, ${g.open} open  ${g.category}  Palm ${g.versions.map((v) => line(v, 40)).join(", ")}  ${g.first.slice(0, 10)} to ${g.last.slice(0, 10)}\n    ${line(g.error || g.title)}\n    ${g.ids.slice(0, 20).join(" ")}`);
       for (const f of g.fixes) console.log(`    fixed: ${line(f.fix)} ${f.fixedIn && `in ${line(f.fixedIn)}`}`);
