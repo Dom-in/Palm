@@ -133,7 +133,7 @@ const HELP: { id: string; name: string; icon: ReactNode; list: Entry[] }[] = [
       {
         id: "runner",
         q: en("What are runners?"),
-        a: en("A runner is the program that runs GTA VI on your PC and loads your mods. Palm supports Shadder, LMB and Suspect. Each keeps its own mods, and Palm installs into the one in use."),
+        a: en("A runner is the program that runs GTA VI on your PC and loads your mods. Palm supports Shadder, LMB, Suspect and Vodka Continued. Each keeps its own mods, and Palm installs into the one in use."),
         go: [[en("Runners"), "runners"]],
       },
       {
@@ -144,8 +144,8 @@ const HELP: { id: string; name: string; icon: ReactNode; list: Entry[] }[] = [
       },
       {
         id: "vodka",
-        q: en("What is Vodka?"),
-        a: en("A runner that has been discontinued. Palm no longer officially maintains its support for it. Saves, backups and mods you already manage with Vodka stay in Palm. You can still use a copy you have, also offline, as a custom runner: under Runners, press Set up beside Custom folder and choose the folder that holds vodka.exe."),
+        q: en("What are Vodka and Vodka Continued?"),
+        a: en("Vodka Continued is a supported runner that carries on from the original Vodka. Choose vodka-continued-launcher.exe. Get it only from its own page, git.gtahub.st/ClemEsBot1/vodka-continued. The original Vodka has been discontinued, and Palm no longer officially maintains its support for it. Its saves, backups and mods stay in Palm, and a copy you have still works as a custom runner: under Runners, press Set up beside Custom folder and choose the folder that holds vodka.exe. To move over, open Vodka's details there and press Copy mods."),
         go: [[en("Runners"), "runners"]],
       },
       {
@@ -356,7 +356,7 @@ const HELP: { id: string; name: string; icon: ReactNode; list: Entry[] }[] = [
         q: en("Why can't Palm find my game or runner?"),
         a: en("It may be in an unusual folder, or it was moved."),
         steps: [
-          en("For the runner, press Set up or Change under Runners and choose its program: Shadder's engine program, larp-launcher.exe, or Suspect's launcher."),
+          en("For the runner, press Set up or Change under Runners and choose its program: Shadder's engine program, larp-launcher.exe, vodka-continued-launcher.exe, or Suspect's launcher."),
           en("For the game, press Change beside Game folder in Settings, Folders and choose the folder with the game's program."),
           en("If a runner has moved, Home offers Take the mods along."),
         ],

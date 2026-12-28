@@ -233,7 +233,7 @@ export function Home() {
           <h1>{s.boot.userName ? t("Welcome, {name}", { name: s.boot.userName }) : t("Welcome")}</h1>
           <p>
             {!runner
-              ? t("Set up Shadder, LMB or Suspect to start installing mods.")
+              ? t("Set up Shadder, LMB, Suspect or Vodka Continued to start installing mods.")
               : runner.running
                 ? t("{name} is running. Close the game to change your mods.", { name: runner.name })
                 : s.installed.length

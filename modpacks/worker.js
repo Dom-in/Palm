@@ -3,7 +3,7 @@
 // and from then on only that key changes their packs. No mod files are stored, only which mods a pack has.
 // Whatever is said here about a mod is its publisher's word. Palm checks every mod again on the user's PC.
 
-const RUNNERS = ["Vodka", "Shadder", "LMB", "Suspect"];
+const RUNNERS = ["Vodka", "Shadder", "LMB", "Suspect", "Vodka Continued"];
 const KINDS = ["specific", "custom", "universal"];
 const INTENSITIES = ["light", "moderate", "heavy", "very-heavy"];
 const SORTS = { stars: "stars DESC, p.updated DESC", updated: "p.updated DESC", created: "p.created DESC", mods: "p.mods DESC, p.updated DESC", name: "p.low" };

@@ -57,6 +57,11 @@ impl Found {
                     self.game(game, "LMB's launcher");
                 }
             }
+            if r.name == runner::CONTINUED
+                && let Some(game) = runner::config_for(&exe, Path::new("")).and_then(|c| c.game)
+            {
+                self.game(game, "Vodka Continued's launcher");
+            }
             if r.name == runner::SUSPECT {
                 if self.runners.iter().any(|c| runner::is_suspect_launcher(&c.path)) {
                     return;
@@ -117,8 +122,9 @@ fn sweep(dir: &Path, depth: u8, local: &Path, found: &mut Found) {
 pub fn run(local: &Path, roaming: &Path, roots: &[PathBuf]) -> Found {
     let mut found = Found::default();
     if let Some(l) = runner::launcher_config(roaming) {
-        l.runner.into_iter().for_each(|p| found.runner(p, "Vodka's launcher"));
-        l.game.into_iter().for_each(|p| found.game(p, "Vodka's launcher"));
+        let by = if l.runner.as_deref().and_then(runner::kind) == Some(runner::CONTINUED) { "Vodka Continued's launcher" } else { "Vodka's launcher" };
+        l.runner.into_iter().for_each(|p| found.runner(p, by));
+        l.game.into_iter().for_each(|p| found.game(p, by));
     }
     let al = local.join("AmericasLauncher");
     let cfg: Value = fsx::read_json(&al.join("config.json")).unwrap_or_default();
@@ -138,6 +144,12 @@ pub fn run(local: &Path, roaming: &Path, roots: &[PathBuf]) -> Found {
     let moved = cfg["VodkaInstallDir"].as_str().filter(|s| !s.is_empty()).map(PathBuf::from);
     for dir in [Some(local.join("vodka")), moved].into_iter().flatten() {
         found.runner(dir.join("vodka.exe"), RELEASE);
+    }
+    // Vodka Continued's setup installs for one user, in a folder the drive sweep skips.
+    for entry in [local.to_path_buf(), local.join("Programs")].iter().filter_map(|d| fs::read_dir(d).ok()).flatten().flatten() {
+        if entry.file_name().to_string_lossy().to_ascii_lowercase().starts_with("vodka") {
+            found.runner(entry.path().join("vodka-continued.exe"), "Found on this PC");
+        }
     }
     if let Some(dir) = env::var_os("LARP_GAME_DIR").filter(|v| !v.is_empty()) {
         found.game(dir.into(), "LARP_GAME_DIR");
@@ -199,6 +211,27 @@ mod tests {
         assert_eq!(runner::picked(launcher.clone(), t.path()).unwrap(), (exe.clone(), Some(launcher.clone())));
         assert_eq!(runner::picked(exe.clone(), t.path()).unwrap(), (exe, None));
         assert!(runner::picked(launcher, &t.path().join("empty")).unwrap_err().to_string().contains("no engine yet"));
+    }
+
+    #[test]
+    fn finds_vodka_continued_and_the_game_its_launcher_knows() {
+        let (t, exe) = runner::tests::continued_fixture();
+        let game = t.path().join("elsewhere/game");
+        fs::create_dir_all(&game).unwrap();
+        fs::write(game.join(GAME_EXE), "MZ").unwrap();
+        let cfg = serde_json::json!({ "paths": { "larpExe": exe, "gameDir": game } });
+        fs::write(exe.with_file_name("launcher-config.json"), cfg.to_string()).unwrap();
+        // The copy its setup made for this user.
+        let set_up = t.path().join("local/Programs/Vodka Continued");
+        fs::create_dir_all(&set_up).unwrap();
+        fs::write(set_up.join("vodka-continued.exe"), "MZ").unwrap();
+        let f = run(&t.path().join("local"), &t.path().join("roaming"), &[exe.parent().unwrap().into()]);
+        let mut found: Vec<_> = f.runners.iter().map(|r| r.path.clone()).collect();
+        found.sort();
+        let mut want = vec![exe, set_up.join("vodka-continued.exe")];
+        want.sort();
+        assert_eq!(found, want, "its second renderer is not listed");
+        assert_eq!((f.games.len(), f.games[0].found_by.as_str()), (1, "Vodka Continued's launcher"));
     }
 
     #[test]

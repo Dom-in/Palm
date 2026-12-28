@@ -1208,6 +1208,25 @@ dialog:has(.giant) > header .icon {
 .giant li > b {
   font-size: 17px;
 }
+/* Good news: the same sheet in Palm's own violet. */
+dialog:has(.good) {
+  border-color: rgb(171 132 255 / 0.45);
+  box-shadow: 0 30px 80px #05030aa6, 0 0 90px rgb(171 132 255 / 0.2), var(--hi);
+}
+.good .unsafe-top {
+  border-color: rgb(171 132 255 / 0.25);
+  background: linear-gradient(180deg, rgb(52 28 92 / 0.75), rgb(94 42 110 / 0.5));
+}
+.good .unsafe-top > svg,
+.good li > svg {
+  color: var(--accent);
+}
+.good .unsafe-top > svg {
+  filter: drop-shadow(0 0 16px rgb(171 132 255 / 0.5));
+}
+.good .unsafe-top > strong {
+  font-size: clamp(36px, min(5.6vw, 11vh), 84px);
+}
 .viewer img {
   display: block;
   margin: 0 auto;

@@ -147,7 +147,9 @@ pub fn vodka(log: &Path) -> Option<Session> {
     let (_, run) = text.rsplit_once(PLAY)?;
     let run = run.split("[launcher] Play finished").next()?;
     let mut lines = run.lines();
-    let exe = PathBuf::from(lines.next()?.trim());
+    // Vodka Continued leaves the user's name out of its log.
+    let me = std::env::var_os("USERPROFILE").and_then(|h| Path::new(&h).file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
+    let exe = PathBuf::from(lines.next()?.trim().replace("<user>", &me));
     let at = |l: &str| Some(chrono::DateTime::parse_from_rfc3339(l.strip_prefix("[stderr] ")?.split(' ').next()?).ok()?.timestamp() as u64);
     let start = lines.clone().find_map(at)?;
     let end = lines.rev().find_map(at)?;
@@ -176,6 +178,17 @@ mod tests {
         // Nothing new, nothing changes; the next start replaces the record.
         assert_eq!(step(Some(c.clone()), None, 9_000, true), Some(c.clone()));
         assert_eq!(step(Some(c), Some(("C:/a/vodka.exe".into(), 8_000)), 9_000, true).unwrap().start, 8_000);
+    }
+
+    #[test]
+    fn reads_when_vodka_continued_was_last_played() {
+        let t = tempfile::tempdir().unwrap();
+        let log = t.path().join("launcher.log");
+        let text = "[launcher] Prepare Shaders \u{2022} C:\\Users\\<user>\\V\\vodka-continued.exe\n[stderr] 2026-12-28T01:00:00Z  INFO x\n[launcher] Prepare Shaders finished\n[launcher] Play \u{2022} C:\\Users\\<user>\\V\\vodka-continued.exe\n[launcher] Memory: 32 GB\n[stderr] Mod A loaded (C:\\Users\\<user>\\V\\mods\\A.asi).\n[stderr] 2026-12-28T02:57:02.957651Z  INFO vodka::mods: mod loaded\n[stderr] 2026-12-28T03:17:02.957651Z  INFO x\n[launcher] Play finished\n";
+        fs::write(&log, text).unwrap();
+        let s = vodka(&log).unwrap();
+        assert_eq!((s.end - s.start, s.whole, s.name.as_str()), (1_200, true, runner::CONTINUED));
+        assert!(!s.exe.to_string_lossy().contains('<') && s.exe.ends_with(r"V\vodka-continued.exe"), "{:?}", s.exe);
     }
 
     #[test]

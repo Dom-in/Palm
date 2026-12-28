@@ -259,7 +259,7 @@ export function Run({ word, short }: { word: Word; short?: boolean }) {
   return (
     <span className={`run ${word.status} ${word.runner === inUse.runner ? "now" : ""}`} role="img" aria-label={label} title={label}>
       <Icon size={12} strokeWidth={2.6} aria-hidden />
-      {short ? word.runner[0] : word.runner}
+      {short ? word.runner.replace(/(\w)\w*\W*/g, "$1") : word.runner}
     </span>
   );
 }

@@ -1,18 +1,20 @@
-import { FolderCheck, Info, Layers, Save, TriangleAlert } from "lucide-react";
-import { Button, Modal } from "../ui";
+import { ArrowRightLeft, BadgeCheck, FolderCheck, Info } from "lucide-react";
+import { Button, Link, Modal } from "../ui";
 import { t } from "../i18n";
 
-/** Vodka or Vodka Continued: neither is an official runner. */
-export const isVodka = (exe: string) => /[\\/]vodka[^\\/]*\.exe$/i.test(exe);
-/** Others carry Vodka on under this name, so it is not discontinued. As in runner.rs. */
+/** Others carry Vodka on under this name, and Palm supports it. As in runner.rs. */
 export const CONTINUED = /[\\/]vodka[^\\/]*continued[^\\/]*\.exe$/i;
+/** The original Vodka, which is discontinued. */
+export const VODKA = /[\\/]vodka(?![^\\/]*continued)[^\\/]*\.exe$/i;
+export const isVodka = (exe: string) => VODKA.test(exe);
+const PAGE = "https://git.gtahub.st/ClemEsBot1/vodka-continued";
 
-/** Vodka's end and what still works, in one place under Runners. */
+/** The original Vodka's end and what still works, in one place under Runners. */
 export const VodkaNote = () => (
   <div className="note vodka-note">
     <p>
-      <Info size={16} aria-hidden /> <b>{t("Vodka has been discontinued.")}</b> {t("Palm no longer officially maintains its support for it.")}{" "}
-      {t("You can still use a copy you have, also offline, as a custom runner: press Set up beside Custom folder and choose the folder that holds vodka.exe. Your saves, backups and mods stay.")}
+      <Info size={16} aria-hidden /> <b>{t("The original Vodka has been discontinued.")}</b>{" "}
+      {t("Palm no longer officially maintains its support for it. You can still use a copy you have as a custom runner: press Set up beside Custom folder and choose the folder that holds vodka.exe. Your saves, backups and mods stay.")}
     </p>
   </div>
 );
@@ -30,32 +32,33 @@ export const VodkaWarning = ({ onClose }: { onClose: () => void }) => (
       </Button>
     }
   >
-    <div className="unsafe giant">
+    <div className="unsafe giant good">
       <div className="unsafe-top">
         <i aria-hidden />
-        <TriangleAlert size={92} strokeWidth={1.6} aria-hidden />
-        <strong>{t("Vodka has been discontinued")}</strong>
-        <p>{t("Palm no longer officially maintains its support for it.")}</p>
-        <p>{t("Your saves and other existing Vodka data are still supported.")}</p>
+        <BadgeCheck size={92} strokeWidth={1.6} aria-hidden />
+        <strong>{t("Palm now supports Vodka Continued")}</strong>
+        <p>{t("It carries on from the original Vodka and works in Palm like Shadder, LMB and Suspect.")}</p>
       </div>
       <ul>
         <li>
-          <Save size={26} aria-hidden />
-          <b>{t("Your saves are still supported")}</b>
-          <span>{t("Saves and backups you manage with Vodka stay in Palm. Nothing is deleted.")}</span>
-        </li>
-        <li>
-          <Layers size={26} aria-hidden />
-          <b>{t("So is your other Vodka data")}</b>
-          <span>{t("Is Vodka already set up in Palm? Then its mods and settings stay, and you can keep using it.")}</span>
-        </li>
-        <li>
           <FolderCheck size={26} aria-hidden />
-          <b>{t("Offline copies still work")}</b>
-          <span>{t("Add yours as a custom runner: under Runners, press Set up beside Custom folder and choose the folder that holds vodka.exe.")}</span>
+          <b>{t("Set it up")}</b>
+          <span>{t("Under Runners, press Set up beside Vodka Continued. If Palm does not find it, choose vodka-continued-launcher.exe.")}</span>
+        </li>
+        <li>
+          <ArrowRightLeft size={26} aria-hidden />
+          <b>{t("Take your mods along")}</b>
+          <span>{t("Is the original Vodka set up in Palm? Open its details under Runners and press Copy mods.")}</span>
+        </li>
+        <li>
+          <Info size={26} aria-hidden />
+          <b>{t("The original stays discontinued")}</b>
+          <span>{t("Palm no longer officially maintains its support for the original Vodka. Its saves, backups and mods stay, and a copy you have still works as a custom runner.")}</span>
         </li>
       </ul>
-      <p>{t("This works for as long as Palm finds Vodka on this PC. To move on, copy your saves to another runner under Runners, Saves.")}</p>
+      <p>
+        {t("Get Vodka Continued only from its own page:")} <Link url={PAGE}>{PAGE.slice(8)}</Link>
+      </p>
     </div>
   </Modal>
 );

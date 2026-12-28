@@ -270,7 +270,7 @@ export function App() {
   const doubted = useRef<(uid: string) => Word | null>(() => null);
   const packs = usePacks(install, toast, reload, boot?.runner?.dir, (uid) => !!catalogueRef.current?.mods.some((m) => m.uid === uid));
   inUse.runner = boot?.runner?.name ?? "";
-  inUse.vodka = !!boot?.targets.some((x) => x.name.startsWith("Vodka"));
+  inUse.vodka = !!boot?.targets.some((x) => /^Vodka(?! Continued)/.test(x.name));
   // Asked before an install. Loaders are left out: Palm checks itself whether they fit the runner. So is a mod that is
   // there already, and a folder of the user's own, which is no runner anyone could report on.
   doubted.current = (uid) => {

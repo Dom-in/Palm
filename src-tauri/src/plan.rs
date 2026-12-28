@@ -336,13 +336,13 @@ fn same_archive(f: &str, own: &[String]) -> Option<String> {
 }
 
 /// One alternative: use it. Several: take the user's choice, else the one naming the runner:
-/// LMB or Suspect when that is the runner, otherwise Vodka, which the others are built on.
+/// LMB, Suspect or Vodka Continued when that is the runner, otherwise Vodka, which the others are built on.
 fn choose(options: Vec<String>, r: Option<&Runner>, wanted: Option<&str>, plan: &mut Plan) -> Option<String> {
     if options.len() == 1 {
         return options.into_iter().next();
     }
     let own = options.iter().filter(|o| r.is_some_and(|r| runner::names_own(&r.name, o))).cloned().collect::<Vec<_>>();
-    let vodka = options.iter().filter(|o| o.to_ascii_lowercase().contains("vodka")).cloned().collect::<Vec<_>>();
+    let vodka = options.iter().filter(|o| o.to_ascii_lowercase().contains("vodka") && !runner::names_own(runner::CONTINUED, o)).cloned().collect::<Vec<_>>();
     let named = if own.is_empty() { vodka } else { own };
     let pick = wanted
         .and_then(|w| options.iter().find(|o| *o == w).cloned())

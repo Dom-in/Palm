@@ -5,7 +5,7 @@ import { Button, useStore } from "../ui";
 import logo from "../logo.svg";
 import { t } from "../i18n";
 import { Loaders } from "./Loaders";
-import { CONTINUED, isVodka } from "./Vodka";
+import { isVodka } from "./Vodka";
 
 function Pick({ title, text, value, found, searched, onPick, onBrowse }: {
   title: string;
@@ -26,7 +26,7 @@ function Pick({ title, text, value, found, searched, onPick, onBrowse }: {
           <span>
             <b className="path">{c.path}</b>
             <small>
-              {isVodka(c.path) && `${CONTINUED.test(c.path) ? t("Used as a custom runner") : t("Discontinued, used as a custom runner")} · `}
+              {isVodka(c.path) && `${t("Discontinued, used as a custom runner")} · `}
               {c.version ? t("Found through {how}, version {version}", { how: t(c.foundBy), version: c.version }) : t("Found through {how}", { how: t(c.foundBy) })}
             </small>
           </span>
@@ -53,7 +53,7 @@ export function Setup() {
     setBusy(true);
     await s.attempt(async () => {
       const f = await api.findFolders();
-      // Vodka is discontinued and Vodka Continued not official: still there to choose, after the others and never chosen by itself.
+      // The original Vodka is discontinued: still there to choose, after the others and never chosen by itself.
       const ours = f.runners.filter((r) => !isVodka(r.path));
       setFound({ ...f, runners: [...ours, ...f.runners.filter((r) => isVodka(r.path))] });
       // Several installs can exist, so only a single match is chosen for the user.
@@ -109,7 +109,7 @@ export function Setup() {
       <div className="steps">
         <Pick
           title={t("Runner")}
-          text={t("Mods are installed here. Choose Shadder's engine\\shadder-v11-engine.exe, larp-launcher.exe of larp-more-better (LMB), or Suspect's launcher. You can add others later under Runners.")}
+          text={t("Mods are installed here. Choose Shadder's engine\\shadder-v11-engine.exe, larp-launcher.exe of larp-more-better (LMB), vodka-continued-launcher.exe, or Suspect's launcher. You can add others later under Runners.")}
           value={runner}
           searched={!!found}
           found={found?.runners ?? []}

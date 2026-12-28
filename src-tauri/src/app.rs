@@ -95,7 +95,9 @@ pub struct Settings {
     pub move_skipped: Option<PathBuf>,
     /// The Palm version whose release notes were last shown.
     pub seen_notes: String,
-    /// The warning that Vodka is discontinued was read.
+    /// The notice that Palm supports Vodka Continued, and no longer the original Vodka, was read. Under a name of
+    /// its own: who read the older one, about Vodka's end alone, sees this one once.
+    #[serde(rename = "seenContinued")]
     pub seen_vodka: bool,
     /// Show the notice about game files each time Palm starts.
     pub startup_notice: bool,
@@ -421,7 +423,7 @@ impl App {
     pub(crate) fn runner(&self) -> Result<Option<Runner>> {
         let s = self.settings();
         let Some(exe) = s.runner_exe.map(runner::known_as) else { return Ok(None) };
-        runner::inspect(&exe, s.mods_dir.as_deref(), launcher().as_ref()).map(Some)
+        runner::inspect(&exe, s.mods_dir.as_deref(), launcher(&exe).as_ref()).map(Some)
     }
     /// The current runner or one of the others set up before.
     fn runner_at(&self, exe: &Path) -> Result<Runner> {
@@ -432,7 +434,7 @@ impl App {
             // A runner just replaced in the list (the old Vodka) can still be copied from.
             s.targets.iter().find(|t| runner::same_path(&t.exe, exe)).and_then(|t| t.mods_dir.clone())
         };
-        runner::inspect(exe, extra.as_deref(), launcher().as_ref())
+        runner::inspect(exe, extra.as_deref(), launcher(exe).as_ref())
     }
     /// Every runner set up, the current one first.
     pub(crate) fn targets(&self) -> Vec<TargetInfo> {
@@ -471,7 +473,8 @@ impl App {
     /// The game folder, if it really holds the game.
     /// Falls back to the Vodka launcher's game folder when the saved one moved.
     fn game_dir(&self) -> Option<PathBuf> {
-        self.settings().game_dir.into_iter().chain(launcher().and_then(|l| l.game)).find(|d| runner::validate_game(d).is_ok())
+        let s = self.settings();
+        s.game_dir.into_iter().chain(launcher(&s.runner_exe.unwrap_or_default()).and_then(|l| l.game)).find(|d| runner::validate_game(d).is_ok())
     }
     pub(crate) fn game_build(&self) -> Option<String> {
         runner::game_build(&self.game_dir()?)
@@ -552,7 +555,7 @@ impl App {
     }
     fn launcher(&self, r: &Runner) -> Option<play::Launcher> {
         let s = self.settings();
-        play::find(s.launcher_exe.as_deref(), r, launcher().as_ref(), &local(), self.game_dir().as_deref())
+        play::find(s.launcher_exe.as_deref(), r, launcher(&r.exe).as_ref(), &local(), self.game_dir().as_deref())
     }
     /// A mod's settings files: beside its own files, and in the runner's data folder under the mod's name.
     pub(crate) fn options_of(&self, rec: &Record) -> Vec<PathBuf> {
@@ -568,7 +571,7 @@ impl App {
         self.titles(r).iter().filter_map(|t| t.parent().map(Path::to_path_buf)).collect()
     }
     pub(crate) fn titles(&self, r: &Runner) -> Vec<PathBuf> {
-        saves::folders(r, launcher().as_ref(), &local())
+        saves::folders(r, launcher(&r.exe).as_ref(), &local())
     }
     fn save_store(&self) -> PathBuf {
         self.data.join("saves")
@@ -650,8 +653,9 @@ fn local() -> PathBuf {
     std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default()
 }
 
-fn launcher() -> Option<runner::LauncherConfig> {
-    runner::launcher_config(Path::new(&std::env::var_os("APPDATA")?))
+/// The settings of Vodka's launcher, or of Vodka Continued's when that is the runner.
+fn launcher(exe: &Path) -> Option<runner::LauncherConfig> {
+    runner::config_for(exe, Path::new(&std::env::var_os("APPDATA")?))
 }
 
 #[derive(Serialize, Clone)]
@@ -2672,7 +2676,7 @@ fn is_test(set: &Settings, exe: &Path) -> bool {
         && set.test_runners.get(&test_key(exe)).copied().unwrap_or_else(|| runner::inspect(exe, None, None).map_or_else(|_| runner::is_test_build(exe, None), |r| r.test))
 }
 
-/// Set up Shadder, LMB, Suspect or a custom folder, such as one with Vodka, without switching to it. One stable and one test build of each are
+/// Set up Shadder, LMB, Suspect, Vodka Continued or a custom folder, such as one with Vodka, without switching to it. One stable and one test build of each are
 /// kept: a new one replaces the old of its kind and channel. `test` is the slot it was chosen for.
 #[tauri::command(async)]
 fn add_target(s: Tauri<App>, exe: PathBuf, test: Option<bool>) -> Res<Boot> {
@@ -2680,7 +2684,7 @@ fn add_target(s: Tauri<App>, exe: PathBuf, test: Option<bool>) -> Res<Boot> {
         let exe = runner::vodka_in(&exe).unwrap_or(exe);
         let (exe, launcher) = runner::picked(exe, &local())?;
         let r = runner::inspect(&exe, None, None)?;
-        ensure!(["Vodka", runner::CONTINUED, "Shadder", runner::LMB, runner::SUSPECT].contains(&r.name.as_str()) || r.custom, "Palm supports Shadder, LMB, Suspect and a custom folder here");
+        ensure!(["Vodka", runner::CONTINUED, "Shadder", runner::LMB, runner::SUSPECT].contains(&r.name.as_str()) || r.custom, "Palm supports Shadder, LMB, Suspect, Vodka Continued and a custom folder here");
         let mut set = s.settings();
         let launcher = launcher.or_else(|| suspect_launcher(&set).filter(|_| r.name == runner::SUSPECT));
         if let Some(t) = test {
@@ -3434,7 +3438,8 @@ fn watch_sessions(app: &AppHandle) {
         // What was played while Palm was closed. A log is complete only once the game has ended.
         if !watched && !next.as_ref().is_some_and(|n| n.live) {
             let mut logs: Vec<_> = s.targets().iter().filter_map(|t| if runner::kind(&t.exe) == Some(runner::SUSPECT) { sessions::suspect(&t.exe) } else { sessions::lmb(&t.exe) }).collect();
-            logs.extend(launcher().and_then(|l| sessions::vodka(&l.path.parent()?.join("logs/launcher.log"))));
+            let continued = s.targets().into_iter().map(|t| t.exe).filter(|e| runner::kind(e) == Some(runner::CONTINUED));
+            logs.extend(continued.chain([PathBuf::new()]).filter_map(|e| sessions::vodka(&launcher(&e)?.path.parent()?.join("logs/launcher.log"))));
             next = sessions::later(next, logs);
         }
         let first = !watched;
@@ -4281,7 +4286,7 @@ mod tests {
         let exe = PathBuf::from(std::env::var("PALM_RUNNER").unwrap());
         println!("running {:?}", sessions::running());
         println!("lmb {:?}", sessions::lmb(&exe));
-        println!("vodka {:?}", launcher().and_then(|l| sessions::vodka(&l.path.parent()?.join("logs/launcher.log"))));
+        println!("vodka {:?}", launcher(&exe).and_then(|l| sessions::vodka(&l.path.parent()?.join("logs/launcher.log"))));
         let r = runner::inspect(&exe, None, None).unwrap();
         for t in saves::folders(&r, None, &local()) {
             println!("{} {:#?}", t.display(), saves::slots(&t.join("saves")));

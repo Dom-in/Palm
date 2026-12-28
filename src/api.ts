@@ -60,7 +60,7 @@ export type Runner = {
   exe: string;
   dir: string;
   isVodka: boolean;
-  /** Vodka, Shadder, LMB, Suspect or the exe's own name. */
+  /** Vodka, Shadder, LMB, Suspect, Vodka Continued or the exe's own name. */
   name: string;
   dataDir: string | null;
   version: string | null;
@@ -217,7 +217,7 @@ export type Boot = {
   notice: string | null;
   targets: RunnerTarget[];
   showNotes: boolean;
-  /** The warning that Vodka is discontinued was not read yet. */
+  /** The notice that Palm supports Vodka Continued was not read yet. */
   showVodka: boolean;
   /** The Windows account name, for the welcome on Home. */
   userName: string | null;
@@ -553,7 +553,7 @@ export const api = {
 
 export const pickFolder = (title: string) => open({ directory: true, title }) as Promise<string | null>;
 export const pickRunner = async () => {
-  const exe = (await open({ title: t("Choose Shadder's engine\\shadder-v11-engine.exe, larp-launcher.exe, or Suspect's launcher"), filters: [{ name: "Runner", extensions: ["exe"] }] })) as string | null;
+  const exe = (await open({ title: t("Choose Shadder's engine\\shadder-v11-engine.exe, larp-launcher.exe, vodka-continued-launcher.exe, or Suspect's launcher"), filters: [{ name: "Runner", extensions: ["exe"] }] })) as string | null;
   return exe;
 };
 export const pickLauncher = () =>

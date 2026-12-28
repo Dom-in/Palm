@@ -240,7 +240,7 @@ pub struct Fit {
     switch_to: Option<PathBuf>,
 }
 
-const KNOWN: [&str; 4] = ["Vodka", "Shadder", runner::LMB, runner::SUSPECT];
+const KNOWN: [&str; 5] = ["Vodka", "Shadder", runner::LMB, runner::SUSPECT, runner::CONTINUED];
 
 fn fit(want: &For, using: Option<(&str, bool)>, others: &[PathBuf]) -> Fit {
     let Some((name, custom)) = using else { return Fit { state: "none", runner: String::new(), switch_to: None } };
@@ -726,6 +726,10 @@ mod tests {
         assert_eq!(state(&lmb, Some(("Shadder", false))), "other");
         assert_eq!(state(&lmb, Some((runner::CUSTOM, true))), "other");
         assert_eq!(state(&own, Some(("LMB", false))), "needsCustom");
+        // Vodka Continued is a runner of its own: a pack for the original is not one for it.
+        let continued = Some((runner::CONTINUED, false));
+        assert_eq!((state(&any, continued), state(&own, continued), state(&want("specific", runner::CONTINUED), continued)), ("fits", "needsCustom", "fits"));
+        assert_eq!((state(&want("specific", "Vodka"), continued), state(&want("specific", runner::CONTINUED), Some(("Vodka", false)))), ("other", "other"));
         assert_eq!(state(&own, Some((runner::CUSTOM, true))), "custom");
         assert_eq!(state(&own, Some(("other-runner", false))), "custom");
         assert_eq!(state(&any, Some(("Vodka", false))), "fits");

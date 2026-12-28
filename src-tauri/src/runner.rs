@@ -93,7 +93,19 @@ pub struct LauncherConfig {
 }
 
 pub fn launcher_config(roaming: &Path) -> Option<LauncherConfig> {
-    let path = roaming.join("app.skuza.vodka").join("launcher-config.json");
+    read_config(roaming.join("app.skuza.vodka").join("launcher-config.json"))
+}
+
+/// The launcher settings that count for this runner. Vodka Continued's may lie beside its launcher, and else
+/// where the original's are.
+pub fn config_for(exe: &Path, roaming: &Path) -> Option<LauncherConfig> {
+    let own = exe.parent().filter(|_| kind(exe) == Some(CONTINUED)).and_then(|d| read_config(d.join("launcher-config.json")));
+    // No program named there: the launcher starts the one beside it.
+    let own = own.map(|c| LauncherConfig { runner: c.runner.or_else(|| Some(exe.to_path_buf())), ..c });
+    own.filter(|c| c.runner.as_deref().is_some_and(|r| same_path(r, exe))).or_else(|| launcher_config(roaming))
+}
+
+fn read_config(path: PathBuf) -> Option<LauncherConfig> {
     let json: Value = fsx::read_json(&path).ok()?;
     let dir = |k: &str| json["paths"][k].as_str().filter(|s| !s.is_empty()).map(PathBuf::from);
     json.is_object().then(|| LauncherConfig {
@@ -222,6 +234,7 @@ fn suspect_version(dir: &Path) -> Option<String> {
 pub fn picked(exe: PathBuf, local: &Path) -> Result<(PathBuf, Option<PathBuf>)> {
     if !is_suspect_launcher(&exe) {
         let known = known_as(exe.clone());
+        ensure!(known == exe || there(&known) || kind(&known) != Some(CONTINUED), "{CONTINUED_EXE} is not beside this launcher. Extract the whole Vodka Continued download into one folder, then choose the launcher again.");
         ensure!(known == exe || there(&known), NOT_SET_UP);
         return Ok((known, None));
     }
@@ -244,8 +257,10 @@ pub fn vodka_in(dir: &Path) -> Option<PathBuf> {
 
 /// larp-more-better, by the short name its own launcher uses.
 pub const LMB: &str = "LMB";
-/// Others carry Vodka on under this name. Same layout, but not discontinued and not official: a custom runner.
+/// Others carry Vodka on under this name, with the same layout. Palm supports it; the original is discontinued.
 pub const CONTINUED: &str = "Vodka Continued";
+const CONTINUED_EXE: &str = "vodka-continued.exe";
+pub const CONTINUED_LAUNCHER: &str = "vodka-continued-launcher.exe";
 pub const LMB_LAUNCHER: &str = "larp-launcher.exe";
 
 /// The folder of LMB's launcher, settings and saves, for the folder of either engine. The older one is in
@@ -268,9 +283,21 @@ fn lmb_new(dir: &Path) -> Option<PathBuf> {
     Some(home.join("larp.exe")).filter(|e| e.is_file() && home.join(LMB_LAUNCHER).is_file())
 }
 
+/// Vodka Continued has a second, experimental renderer in a program of its own: `native\\vodka-native.exe`. It is the same runner.
+fn second_renderer(exe: &Path) -> Option<PathBuf> {
+    let native = exe.parent().filter(|_| exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case("vodka-native.exe")))?;
+    Some(native.parent()?.join(CONTINUED_EXE)).filter(|e| e.is_file())
+}
+
 /// The engine that runs when this one is chosen. For anything of LMB, also its launcher, that is the one the launcher starts.
 pub fn known_as(exe: PathBuf) -> PathBuf {
     let name = exe.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if name == CONTINUED_LAUNCHER {
+        return exe.with_file_name(CONTINUED_EXE);
+    }
+    if let Some(main) = second_renderer(&exe) {
+        return main;
+    }
     let Some(dir) = exe.parent().filter(|_| name == LMB_LAUNCHER || kind(&exe) == Some(LMB)) else { return exe };
     match lmb_new(dir) {
         Some(new) => new,
@@ -300,6 +327,7 @@ pub fn names_lmb(name: &str) -> bool {
 pub fn names_own(runner: &str, file: &str) -> bool {
     match runner {
         LMB => names_lmb(file),
+        CONTINUED => file.to_ascii_lowercase().replace(|c: char| !c.is_ascii_alphanumeric(), "").contains("vodkacontinued"),
         SUSPECT => file.to_ascii_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).any(|w| ["suspect", "victorysuspect"].contains(&w)),
         _ => false,
     }
@@ -407,7 +435,7 @@ pub fn validate_exe(exe: &Path) -> Result<PathBuf> {
     ensure!(!name.eq_ignore_ascii_case(LMB_LAUNCHER), "That is LMB's launcher. Choose larp.exe in the bin folder beside it instead.");
     ensure!(
         is_runner_name(name),
-        "{name} is not a supported runner. Choose Shadder's engine program, larp-launcher.exe or Suspect's launcher."
+        "{name} is not a supported runner. Choose Shadder's engine program, larp-launcher.exe, vodka-continued.exe or Suspect's launcher."
     );
     ensure!(there(exe) || !(kind(exe) == Some(LMB) && exe.parent().and_then(lmb_home).is_some_and(|h| h.join(LMB_LAUNCHER).is_file())), NOT_SET_UP);
     ensure!(there(exe), "{} does not exist or cannot be opened", exe.display());
@@ -447,7 +475,9 @@ fn version(dir: &Path) -> Option<String> {
         dir.ancestors().take(3).find_map(|d| Some(re.captures(&fs::read_to_string(d.join(file)).ok()?)?[1].to_string()))
     };
     let tag = format!(r"(?m)^tag={number}\s*$");
-    read(".al-release.txt", &tag).or_else(|| read(".launcher-source", &tag)).or_else(|| read("CHANGELOG.md", &format!("(?m)^## {number}")))
+    // Vodka Continued writes "## 1.1.4 Beta 1 - ..." over a test version.
+    let logged = || read("CHANGELOG.md", r"(?m)^## (v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+| (?i:alpha|beta|rc) ?\d+)?)").map(|v| v.replacen(' ', "-", 1).replace(' ', ".").to_ascii_lowercase());
+    read(".al-release.txt", &tag).or_else(|| read(".launcher-source", &tag)).or_else(logged)
 }
 
 /// A test build: its version has a pre-release part (0.9.0-rc.4), or its folder or the one
@@ -555,7 +585,7 @@ pub(crate) fn is_running(exe: &Path, any: bool) -> bool {
     // LMB has engines in two folders.
     let lmb = |e: &Path| (kind(e) == Some(LMB)).then(|| e.parent().and_then(lmb_home)).flatten().map(|h| low(&h));
     let sibling = |e: &Path| any && lmb(e).is_some_and(|h| lmb(exe) == Some(h)) || any && versions(e).is_some_and(|v| versions(exe) == Some(v)) || any && e.parent().map(low) == exe.parent().map(low) && e.file_name().is_some_and(|n| is_runner_name(&n.to_string_lossy()));
-    sys.processes().values().any(|p| p.exe().is_some_and(|e| low(e) == low(exe) || sibling(e)))
+    sys.processes().values().any(|p| p.exe().is_some_and(|e| low(e) == low(exe) || sibling(e) || second_renderer(e).is_some_and(|m| low(&m) == low(exe))))
 }
 
 pub fn same_path(a: &Path, b: &Path) -> bool {
@@ -662,7 +692,8 @@ pub fn inspect(exe: &Path, extra: Option<&Path>, launcher: Option<&LauncherConfi
                     format!("LMB does not read {}. Clear the separate mod folder in Palm's Settings.", chosen.display())
                 } else {
                     format!(
-                        "Vodka does not read {} yet. Set it as the extra mods folder in Vodka's launcher, or clear the separate mod folder in Palm's Settings.",
+                        "{0} does not read {1} yet. Set it as the extra mods folder in {0}'s launcher, or clear the separate mod folder in Palm's Settings.",
+                        kind(exe).unwrap_or("Vodka"),
                         chosen.display()
                     )
                 });
@@ -674,7 +705,7 @@ pub fn inspect(exe: &Path, extra: Option<&Path>, launcher: Option<&LauncherConfi
     };
     // Suspect's launcher takes every SUSPECT_ variable of Windows away before it starts the game, so none counts.
     let native_disabled = if launcher.is_some_and(|l| l.native_disabled) {
-        Some("Native mods are switched off in Vodka's launcher.".to_string())
+        Some(format!("Native mods are switched off in {}'s launcher.", kind(exe).unwrap_or("Vodka")))
     } else if let Some(why) = lmb.as_ref().and_then(|l| l.no_mods) {
         Some(why.to_string())
     } else if suspect.is_none() && env::var("LARP_NO_MODS").is_ok_and(|v| v.trim() == "1") {
@@ -1249,6 +1280,52 @@ pub mod tests {
         let r = inspect(&own, None, None).unwrap();
         assert_eq!((r.name.as_str(), &r.native_dir, r.is_vodka, r.custom), (CONTINUED, &dir.join("mods"), true, false));
         assert_eq!((kind(&own), kind(&exe), kind(&dir.join("vodka-offline.exe"))), (Some(CONTINUED), Some("Vodka"), Some("Vodka")));
+    }
+
+    /// As version 1.1.4 Beta 1 lies on disk.
+    pub fn continued_fixture() -> (tempfile::TempDir, PathBuf) {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("VodkaContinued");
+        fs::create_dir_all(dir.join("native")).unwrap();
+        for f in [CONTINUED_EXE, CONTINUED_LAUNCHER, "native/vodka-native.exe"] {
+            fs::write(dir.join(f), "MZ").unwrap();
+        }
+        fs::write(dir.join("CHANGELOG.md"), "# Changelog\n\n## 1.1.4 Beta 1 - Path tracing\n\n## 1.1.3 - A fix\n").unwrap();
+        (t, dir.join(CONTINUED_EXE))
+    }
+
+    #[test]
+    fn vodka_continued_is_chosen_by_its_launcher_and_read_with_its_own_settings() {
+        let (t, exe) = continued_fixture();
+        let (dir, roaming) = (exe.parent().unwrap(), t.path().join("roaming"));
+        let launcher = dir.join(CONTINUED_LAUNCHER);
+        assert_eq!(picked(launcher.clone(), t.path()).unwrap(), (exe.clone(), None));
+        assert_eq!(known_as(dir.join("native/vodka-native.exe")), exe, "its second renderer is no runner of its own");
+        assert_eq!(known_as(t.path().join("native/vodka-native.exe")), t.path().join("native/vodka-native.exe"));
+        assert_eq!(version_of(&exe).as_deref(), Some("1.1.4-beta.1"));
+        fs::write(dir.join("CHANGELOG.md"), "# Changelog\n\n## 1.1.4 - Path tracing\n\n## 1.1.4 Beta 1 - Path tracing\n").unwrap();
+        assert_eq!(version_of(&exe).as_deref(), Some("1.1.4"));
+
+        // The original's place, for a copy that was set up there.
+        let shared = roaming.join("app.skuza.vodka");
+        fs::create_dir_all(&shared).unwrap();
+        let config = |runner: &Path, mods: &str| serde_json::json!({ "paths": { "larpExe": runner, "modsDir": mods }, "launch": { "disableNativeMods": true } }).to_string();
+        fs::write(shared.join("launcher-config.json"), config(&exe, "D:\\shared")).unwrap();
+        assert_eq!(config_for(&exe, &roaming).unwrap().mods_dir, Some("D:\\shared".into()));
+        // Beside it wins, unless that names another program.
+        fs::write(dir.join("launcher-config.json"), config(&exe, "D:\\own")).unwrap();
+        let own = config_for(&exe, &roaming).unwrap();
+        assert_eq!(own.mods_dir, Some("D:\\own".into()));
+        let r = inspect(&exe, None, Some(&own)).unwrap();
+        assert_eq!(r.native_dirs, [PathBuf::from("D:\\own"), dir.join("mods")]);
+        assert_eq!(r.native_disabled.as_deref(), Some("Native mods are switched off in Vodka Continued's launcher."));
+        fs::write(dir.join("launcher-config.json"), config(&dir.join("other.exe"), "D:\\own")).unwrap();
+        assert_eq!(config_for(&exe, &roaming).unwrap().mods_dir, Some("D:\\shared".into()));
+        assert_eq!(config_for(&dir.join("vodka.exe"), &roaming).unwrap().path, shared.join("launcher-config.json"), "the original only has the one");
+
+        fs::remove_file(&exe).unwrap();
+        assert!(picked(launcher, t.path()).unwrap_err().to_string().contains("not beside this launcher"));
+        assert!(names_own(CONTINUED, "Mod-Vodka_Continued-1.0.zip") && !names_own(CONTINUED, "Mod-vodka.zip"));
     }
 
     #[test]

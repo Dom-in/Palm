@@ -4,25 +4,23 @@ import { api, pickFolder, pickRunner, type RunnerTarget } from "../api";
 import { Button, Head, Tabs, useStore } from "../ui";
 import { Saves } from "./Saves";
 import { Transfer } from "./Transfer";
-import { CONTINUED, isVodka, VodkaNote } from "./Vodka";
+import { CONTINUED, isVodka, VodkaNote, VODKA } from "./Vodka";
 import { en, t, tn, tr } from "../i18n";
 
-/** The runners Palm officially supports and how to recognise each one's exe. Vodka is discontinued: its two
- * slots, stable and test build, show only while filled, among the custom runners. So does Vodka Continued. `test` undefined: one slot for every build.
+/** The runners Palm officially supports and how to recognise each one's exe. The original Vodka is
+ * discontinued: its two slots, stable and test build, show only while filled, among the custom runners. `test` undefined: one slot for every build.
  * No `file`: a folder of the user's own. */
 const KINDS: [name: string, file: RegExp | null, hint: string, test?: boolean][] = [
-  ["Vodka", /[\\/]vodka[^\\/]*\.exe$/i, en("Choose vodka.exe itself, not its launcher."), false],
-  ["Vodka", /[\\/]vodka[^\\/]*\.exe$/i, en("For Vodka's test builds, such as release candidates. Choose vodka.exe in the test build's folder. Its mods stay apart from the stable Vodka's."), true],
-  ["Vodka Continued", CONTINUED, en("Choose vodka-continued.exe itself, not its launcher.")],
+  ["Vodka", VODKA, en("Choose vodka.exe itself, not its launcher."), false],
+  ["Vodka", VODKA, en("For Vodka's test builds, such as release candidates. Choose vodka.exe in the test build's folder. Its mods stay apart from the stable Vodka's."), true],
   ["Shadder", /[\\/]shadder[^\\/]*engine[^\\/]*\.exe$/i, en("Choose the engine exe inside Shadder's engine folder, not Shadder.exe.")],
   ["LMB", /[\\/]larp[^\\/]*\.exe$/i, en("larp-more-better. Choose larp-launcher.exe, or larp.exe.")],
   // Its launcher or its engine: Palm finds the one from the other.
   ["Suspect", /[\\/]victory-suspect[^\\/]*\.exe$/i, en("Victory Suspect. Choose its launcher, VIctory-Suspect-Launcher.exe. Palm then finds the engine by itself and follows its updates.")],
+  ["Vodka Continued", CONTINUED, en("Carries on from the original Vodka. Choose vodka-continued-launcher.exe, or vodka-continued.exe.")],
   // The name the app gives a custom mod folder.
   ["Custom folder", null, en("For a runner Palm does not support. Palm copies mod files here, backs up what they replace, and can uninstall them. It cannot start the game, read saves or check mods here.")],
 ];
-/** Not official, though Palm knows their layout. */
-const UNOFFICIAL = ["Vodka", "Vodka Continued"];
 const base = (name: string) => name.replace(/ test$| \(not found\)$/, "");
 
 /** Folders as one compact list: label, path, and a button to open it. */
@@ -79,8 +77,8 @@ function useSetUp([name, file, hint, test]: Slot, target: RunnerTarget | undefin
     let vodka: RunnerTarget | undefined;
     const ok = await s.attempt(async () => {
       const boot = await api.addTarget(path, test);
-      // Both are chosen by their launcher and listed by the engine it starts.
-      if (name === "Suspect" || name === "LMB") now = boot.targets.find((x) => base(x.name) === name)?.exe ?? path;
+      // These are chosen by their launcher and listed by the engine it starts.
+      if (["Suspect", "LMB", "Vodka Continued"].includes(name)) now = boot.targets.find((x) => base(x.name) === name)?.exe ?? path;
       s.setBoot(boot);
       // A chosen folder with Vodka in it is set up as Vodka.
       const inside = !file && boot.targets.find((x) => isVodka(x.exe) && x.dir?.toLowerCase() === path.toLowerCase().replace(/[\\/]+$/, ""));
@@ -223,8 +221,8 @@ export function Runners() {
   const [tab, setTab] = useState("runners");
   const [copying, setCopying] = useState<{ from: string; to: string } | null>(null);
   const slots = KINDS.map((slot) => ({ slot, target: s.boot.targets.find((x) => base(x.name) === slot[0] && (slot[3] === undefined || x.test === slot[3])) }));
-  const missing = slots.filter((x) => !x.target && !UNOFFICIAL.includes(x.slot[0]));
-  const isCustom = (slot: Slot) => !slot[1] || UNOFFICIAL.includes(slot[0]);
+  const missing = slots.filter((x) => !x.target && x.slot[0] !== "Vodka");
+  const isCustom = (slot: Slot) => !slot[1] || slot[0] === "Vodka";
   const rows = (custom: boolean) => slots.flatMap(({ slot, target }) => (target && isCustom(slot) === custom ? [<Row key={slot[0] + slot[3]} slot={slot} target={target} onCopy={onCopy} />] : []));
   const onCopy = (from: string, to: string) => setCopying({ from, to });
   return (
