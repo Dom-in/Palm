@@ -157,7 +157,7 @@ const HELP: { id: string; name: string; icon: ReactNode; list: Entry[] }[] = [
       {
         id: "lmb",
         q: en("What is LMB?"),
-        a: en("Short for larp-more-better, another supported runner. Choose larp-launcher.exe. Palm installs into its bin folder and also shows mods in the mods folder beside the launcher. When a mod has its own build for LMB, Palm takes that one."),
+        a: en("Short for larp-more-better, another supported runner. Choose larp-launcher.exe. Palm installs beside the engine its launcher starts: beside the launcher since LMB 0.9, in its bin folder before that. When a mod has its own build for LMB, Palm takes that one."),
         go: [[en("Runners"), "runners"]],
       },
       {
@@ -198,7 +198,7 @@ const HELP: { id: string; name: string; icon: ReactNode; list: Entry[] }[] = [
       {
         id: "folders",
         q: en("Which folder is loaded by whom?"),
-        a: en("mods\\*.dll is loaded by the runner: Shadder, Suspect or LMB, which reads the mods folder beside its launcher as well as the one in bin. mods\\*.asi is loaded by ViceHook when ViceHook.dll sits in mods, and otherwise by the runner. plugins\\*.asi is loaded by VISE. scripts\\*.luau is run by VISE, through its vise-luau.asi."),
+        a: en("mods\\*.dll is loaded by the runner: Shadder, Suspect or LMB, which reads the mods folder beside its launcher, and before LMB 0.9 also the one in bin. mods\\*.asi is loaded by ViceHook when ViceHook.dll sits in mods, and otherwise by the runner. plugins\\*.asi is loaded by VISE. scripts\\*.luau is run by VISE, through its vise-luau.asi."),
       },
       {
         id: "twice",

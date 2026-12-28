@@ -36,7 +36,7 @@ pub fn find(chosen: Option<&Path>, r: &Runner, cfg: Option<&LauncherConfig>, loc
         Some(p) => Some(p.to_path_buf()).filter(|p| p.is_file()),
         None if r.dir.starts_with(local.join("AmericasLauncher")) => americas(local, game),
         None if r.name == "Shadder" => r.dir.parent().map(|d| d.join(SHADDER)).filter(|p| p.is_file()),
-        None if r.name == runner::LMB => r.dir.parent().map(|d| d.join(LMB)).filter(|p| p.is_file()),
+        None if r.name == runner::LMB => runner::lmb_home(&r.dir).map(|d| d.join(LMB)).filter(|p| p.is_file()),
         // Suspect's launcher can be anywhere, so only the user's choice says where.
         None if r.name == runner::SUSPECT => None,
         None => Some(r.dir.join(VODKA)).filter(|p| p.is_file()),
@@ -44,9 +44,9 @@ pub fn find(chosen: Option<&Path>, r: &Runner, cfg: Option<&LauncherConfig>, loc
     let file = path.file_name()?.to_string_lossy().into_owned();
     // Quick play uses the launcher's saved settings, so they must point at this copy of Vodka.
     let direct = file.eq_ignore_ascii_case(VODKA) && cfg.and_then(|c| c.runner.as_deref()).is_some_and(|p| runner::same_path(p, &r.exe));
-    // LMB's launcher always starts the engine in its own `bin`, once its first setup is done.
+    // LMB's launcher always starts its own engine, once its first setup is done.
     let own = |home: &Path| file.eq_ignore_ascii_case(LMB) && runner::same_path(home, path.parent().unwrap_or(&path)) && runner::lmb_config(home).ready;
-    let direct = direct || (r.name == runner::LMB && r.dir.parent().is_some_and(own));
+    let direct = direct || (r.name == runner::LMB && runner::lmb_home(&r.dir).is_some_and(|h| own(&h)));
     // Suspect's launcher only ever starts Suspect. When shaders are missing it opens its window instead.
     let direct = direct || (r.name == runner::SUSPECT && runner::is_suspect_launcher(&path));
     Some(Launcher { name: name(&file), path, direct })
@@ -136,6 +136,8 @@ mod tests {
         assert_eq!((l.name.as_str(), l.direct), ("LMB's launcher", false));
         fs::write(r.dir.parent().unwrap().join("lmb.toml"), "[meta]\nsetup_done = true\n").unwrap();
         assert!(find(None, &r, None, t.path(), None).unwrap().direct);
+        let native = runner::inspect(&runner::tests::lmb_native(&exe), None, None).unwrap();
+        assert!(find(None, &native, None, t.path(), None).unwrap().direct);
         // Another copy's launcher would start that copy
         let other = t.path().join(LMB);
         fs::write(&other, "MZ").unwrap();

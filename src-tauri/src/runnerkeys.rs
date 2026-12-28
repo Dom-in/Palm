@@ -68,7 +68,7 @@ fn lmb_toml(r: &Runner) -> Option<PathBuf> {
     if r.name == runner::SUSPECT {
         return r.data_dir.as_ref().map(|d| d.join("suspect.toml")).filter(|p| p.is_file());
     }
-    r.dir.parent().filter(|_| r.name == runner::LMB).map(|h| h.join("lmb.toml")).filter(|p| p.is_file())
+    runner::lmb_home(&r.dir).filter(|_| r.name == runner::LMB).map(|h| h.join("lmb.toml")).filter(|p| p.is_file())
 }
 
 /// Whether LMB's own keyboard and mouse support is on, as it is unless its settings say otherwise.
@@ -83,7 +83,7 @@ pub fn controls_file(r: &Runner) -> Option<PathBuf> {
         return None;
     }
     let up = r.dir.parent().map(Path::to_path_buf);
-    if let Some(home) = up.as_ref().filter(|_| r.name == runner::LMB) {
+    if let Some(home) = runner::lmb_home(&r.dir).filter(|_| r.name == runner::LMB) {
         // What F10 saves in the game wins over the keys LMB came with.
         return ["controls.ini", "bindings.ini"].map(|f| home.join(f)).into_iter().find(|p| p.is_file());
     }
@@ -242,6 +242,8 @@ mod tests {
         let f = list(&look());
         assert_eq!((own(&f), f.locked), (vec!["jump=Space".to_string(), "cover=Q".into(), "cover=Mouse3".into()], true));
         assert_eq!(controls_file(&look()), None, "Palm never writes lmb.toml");
+        let native = runner::inspect(&runner::tests::lmb_native(&exe), None, None).unwrap();
+        assert_eq!((own(&list(&native)).len(), controls_file(&native)), (3, None));
         std::fs::write(home.join("lmb.toml"), "[controls]\nkbm_enabled = false\n[controls.bindings]\njump = \"Space\"\n").unwrap();
         assert!(list(&look()).idle);
     }

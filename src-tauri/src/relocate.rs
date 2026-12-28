@@ -154,6 +154,23 @@ pub fn under(path: &Path, base: &Path) -> Option<PathBuf> {
 /// Where a file of the runner in `from` belongs for the one in `to`. LMB also keeps mods and
 /// settings in the folder above its `bin`, so between two LMBs those go along.
 pub fn shift(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
+    // Both engines of one LMB read the `mods` beside its launcher, so what is there stays.
+    if let Some(home) = one_lmb(from, to)
+        && under(path, &home.join("mods")).is_some()
+        && ["", ".disabled", ".off"].iter().any(|x| Path::new(&format!("{}{x}", path.display())).exists())
+    {
+        return Some(path.to_path_buf());
+    }
+    moved(path, from, to)
+}
+
+/// The folder of LMB's launcher, when these are the folders of its two engines.
+fn one_lmb(from: &Path, to: &Path) -> Option<PathBuf> {
+    let home = runner::lmb_home(from)?;
+    runner::lmb_home(to).filter(|h| runner::same_path(h, &home))
+}
+
+fn moved(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
     under(path, from).map(|rel| to.join(rel)).or_else(|| Some(runner::lmb_home(to)?.join(under(path, &runner::lmb_home(from)?)?)))
 }
 
@@ -175,6 +192,9 @@ pub fn maybe(current: Option<&Path>, records: &[Record]) -> bool {
     }
     let dir = exe.parent().unwrap_or(exe);
     let mine = tracked(records, dir);
+    if lmb_beside(exe, records).is_some() {
+        return true;
+    }
     (mine > 0 && (!runner::there(exe) || is_build(exe))) || (mine == 0 && records.iter().any(|r| !has_runner(&r.runner_dir)))
 }
 
@@ -182,6 +202,21 @@ pub fn maybe(current: Option<&Path>, records: &[Record]) -> bool {
 pub fn updated(exe: &Path) -> Option<PathBuf> {
     let now = runner::suspect_engine(&runner::suspect_home(exe.parent()?))?;
     (runner::kind(exe) == Some(runner::SUSPECT) && !runner::same_path(&now, exe)).then_some(now)
+}
+
+/// LMB's other engine, when mods may wait beside it: tracked ones, or any while the engine in use has none.
+/// What is left of mods already taken along is not offered again.
+fn lmb_beside(exe: &Path, records: &[Record]) -> Option<PathBuf> {
+    let other = runner::lmb_other(exe)?;
+    let dir = other.parent()?;
+    (tracked(records, dir) > 0 || tracked(records, exe.parent()?) == 0 && dir.is_dir()).then_some(other)
+}
+
+/// LMB's other engine and how many mods beside it the one in use does not have.
+pub fn lmb_waiting(exe: &Path, records: &[Record]) -> Option<(PathBuf, usize)> {
+    let other = lmb_beside(exe, records)?;
+    let left = left_behind(&other, exe.parent()?, records);
+    Some((other, left))
 }
 
 /// Mods in this engine's own folder that the engine in `to_dir` lacks, tracked or put there by hand.
@@ -207,6 +242,16 @@ pub fn vise_stays(r: &Record, new_dir: &Path) -> bool {
     r.framework.as_deref() == Some("vise") && runner::is_suspect_dir(new_dir) && new_dir.join("vise_core.dll").is_file() && !crate::suspect::ours(new_dir)
 }
 
+/// Whether a record stays with the old folder: a VISE as above, or a mod Palm already manages in the new one.
+fn stays_behind(r: &Record, new_dir: &Path, records: &[Record]) -> bool {
+    vise_stays(r, new_dir) || !r.info.uid.is_empty() && records.iter().any(|x| x.info.uid == r.info.uid && runner::same_path(&x.runner_dir, new_dir))
+}
+
+/// The records of the old folder that go along.
+pub fn going(records: &[Record], old_dir: &Path, new_dir: &Path) -> Vec<Record> {
+    records.iter().filter(|r| runner::same_path(&r.runner_dir, old_dir) && !stays_behind(r, new_dir, records)).cloned().collect()
+}
+
 /// What Suspect's launcher puts into an engine's folder by itself. An older version's copy in a
 /// newer engine would keep the launcher from installing its own.
 fn suspect_brings(rel: &Path) -> bool {
@@ -217,7 +262,7 @@ fn suspect_brings(rel: &Path) -> bool {
 }
 
 fn has_runner(dir: &Path) -> bool {
-    fs::read_dir(dir).into_iter().flatten().flatten().any(|e| runner::kind(&e.path()).is_some() && e.path().is_file()) || runner::there(&dir.join("larp.exe"))
+    fs::read_dir(dir).into_iter().flatten().flatten().any(|e| runner::kind(&e.path()).is_some() && e.path().is_file()) || runner::lmb_home(dir).is_some_and(|h| [h.join("larp.exe"), h.join("bin").join("larp.exe")].iter().any(|e| e.is_file()))
 }
 
 /// The move Palm suggests, if any. `found` are the runners the launchers know; `known` the ones
@@ -242,6 +287,11 @@ pub fn offer(current: &Path, records: &[Record], found: &[detect::Candidate], kn
         let to = updated(current)?;
         let left = left_behind(current, to.parent()?, records);
         return (left > 0).then(|| make(current, dir, &to, left, !current.is_file())).flatten();
+    }
+    if !skipped.is_some_and(|s| runner::same_path(s, current))
+        && let Some((other, left @ 1..)) = lmb_waiting(current, records)
+    {
+        return make(&other, other.parent()?, current, left, false);
     }
     if mine > 0 {
         // The launcher now runs another copy of this runner, or this one is gone.
@@ -283,10 +333,10 @@ pub fn plan(old_dir: &Path, new_dir: &Path, old: Option<&Runner>, records: &[Rec
     let mut files: BTreeMap<String, (PathBuf, Part)> = BTreeMap::new();
     let key = |p: &Path| p.to_string_lossy().replace('/', "\\").to_lowercase();
     let mut missing = 0;
-    let staying: std::collections::HashSet<String> = mine.iter().filter(|r| vise_stays(r, new_dir)).flat_map(|r| &r.files).filter_map(|f| f.locate()).map(|(at, _)| key(&at)).collect();
+    let staying: std::collections::HashSet<String> = mine.iter().filter(|r| stays_behind(r, new_dir, records)).flat_map(|r| &r.files).filter_map(|f| f.locate()).map(|(at, _)| key(&at)).collect();
     let suspect = new_dir.join("victory-suspect.exe").is_file();
     // What the tracked mods own, wherever it is parked.
-    for r in mine.iter().filter(|r| !vise_stays(r, new_dir)) {
+    for r in mine.iter().filter(|r| !stays_behind(r, new_dir, records)) {
         let part = if is_loader(r) { Part::Loaders } else { Part::Mods };
         for f in r.files.iter().filter(|f| !f.game && shift(&f.path, old_dir, new_dir).is_some()) {
             match f.locate() {
@@ -299,9 +349,11 @@ pub fn plan(old_dir: &Path, new_dir: &Path, old: Option<&Runner>, records: &[Rec
             files.entry(key(&p)).or_insert((p, Part::Settings));
         }
     }
+    // LMB has a `tools` of its own beside its launcher.
+    let own_tools = runner::lmb_home(old_dir).is_some_and(|h| runner::same_path(&h, old_dir));
     // The folders mods live in: whatever else is there belongs to some mod, or to the user.
     // `profiles` and `tools` are VISE's own: without its profile it does not load.
-    let mut dirs: Vec<PathBuf> = ["mods", "plugins", "scripts", "profiles", "tools"].iter().map(|d| old_dir.join(d)).collect();
+    let mut dirs: Vec<PathBuf> = ["mods", "plugins", "scripts", "profiles", "tools"].iter().filter(|d| **d != "tools" || !own_tools).map(|d| old_dir.join(d)).collect();
     if let Some(r) = old {
         dirs.extend(r.native_dirs.iter().cloned());
         dirs.extend(r.vise.iter().flat_map(|v| [r.dir.join(&v.plugins), r.dir.join(&v.scripts)]));
@@ -329,7 +381,7 @@ pub fn plan(old_dir: &Path, new_dir: &Path, old: Option<&Runner>, records: &[Rec
             files.entry(key(&p)).or_insert((p, part));
         }
     }
-    if let Some(c) = controls.filter(|c| c.is_file() && shift(c, old_dir, new_dir).is_some()) {
+    if let Some(c) = controls.filter(|c| c.is_file() && one_lmb(old_dir, new_dir).is_none() && shift(c, old_dir, new_dir).is_some()) {
         files.entry(key(c)).or_insert((c.to_path_buf(), Part::Settings));
     }
     let items = files
@@ -400,7 +452,7 @@ pub fn remove(created: &[PathBuf], new_dir: &Path) {
 /// A file changed since, or one that is the only copy left, stays.
 pub fn take_back(done: &Done) {
     let same = |p: &PathBuf| {
-        let old = shift(p, &done.to_dir, &done.from_dir);
+        let old = moved(p, &done.to_dir, &done.from_dir);
         old.is_some_and(|o| o.is_file() && fsx::sha256_file(&o).ok() == fsx::sha256_file(p).ok())
     };
     let gone: Vec<PathBuf> = done.created.iter().filter(|p| same(p)).cloned().collect();
@@ -447,6 +499,68 @@ mod tests {
         assert_eq!(rehomed(&r, old, new).files[0].path, home2.join("mods").join("Tracked.asi"));
         take_back(&Done { from_dir: old.into(), to_dir: new.into(), created, ..Default::default() });
         assert!(!home2.join("mods/Hand.asi").exists() && !home2.join("bindings.ini").exists() && exe2.is_file());
+    }
+
+    #[test]
+    fn mods_beside_lmbs_older_engine_are_offered_to_the_new_one_and_back() {
+        let (_t, exe) = runner::tests::lmb_fixture();
+        let bin = exe.parent().unwrap();
+        let home = bin.parent().unwrap();
+        for f in ["plugins/locales/x.json", "bin/xinput1_4.dll", "bin/vise_core.dll", "bin/vise.ini", "bin/plugins/hand.asi", "bin/profiles/p.json", "tools/own.exe", "mods/Shared.asi"] {
+            fs::create_dir_all(home.join(f).parent().unwrap()).unwrap();
+            fs::write(home.join(f), f).unwrap();
+        }
+        let shared = RecFile { path: home.join("mods").join("Shared.asi"), sha256: String::new(), slot: Some(Slot::Native), backup: None, game: false };
+        let mut both = rec("both", "t:both", bin, &["mods/Bin.asi"]);
+        both.files.push(shared);
+        let recs = vec![both, rec("plugin", "t:p", bin, &["plugins/P.asi"])];
+        assert!(offer(&exe, &recs, &[], &[], None).is_none(), "the older engine is the one in use");
+
+        let new = runner::tests::lmb_native(&exe);
+        assert!(maybe(Some(&new), &recs));
+        let o = offer(&new, &recs, &[], &[], None).unwrap();
+        assert_eq!((&o.from, &o.to, &o.from_dir, &o.to_dir, o.gone), (&exe, &new, &bin.to_path_buf(), &home.to_path_buf(), false));
+        assert!(offer(&new, &recs, &[], &[], Some(&new)).is_none(), "not again after a no");
+        // Another file of that name is there already.
+        fs::write(home.join("vise.ini"), "mine").unwrap();
+        let all = [Part::Loaders, Part::Mods, Part::Settings, Part::Other];
+        let from = runner::inspect(&exe, None, None).unwrap();
+        let (items, missing) = plan(bin, home, Some(&from), &recs, None);
+        assert_eq!((missing, items.iter().filter(|i| i.differs).count()), (0, 1));
+        let created = copy(&items, &all, home, &|_, _, _| {}).unwrap();
+        for f in ["xinput1_4.dll", "vise_core.dll", "plugins/hand.asi", "plugins/P.asi", "profiles/p.json", "mods/Bin.asi"] {
+            assert!(home.join(f).is_file() && bin.join(f).is_file(), "{f}");
+        }
+        assert_eq!(fs::read_to_string(home.join("vise.ini")).unwrap(), "mine");
+        let moved: Vec<Record> = going(&recs, bin, home).iter().map(|r| rehomed(r, bin, home)).collect();
+        assert_eq!(moved[0].files.iter().map(|f| f.path.clone()).collect::<Vec<_>>(), [home.join("mods/Bin.asi"), home.join("mods/Shared.asi")]);
+        assert_eq!((moved.len(), tracked(&moved, home), tracked(&moved, bin)), (2, 2, 0), "each mod is listed once");
+        assert!(offer(&new, &moved, &[], &[], None).is_none(), "nothing waits any more");
+
+        // Back to the older engine: what changed since is offered, what is there already is not.
+        fs::rename(&new, home.join("larp.exe.off")).unwrap();
+        assert_eq!(lmb_waiting(&exe, &moved).unwrap().0, new);
+        let (items, _) = plan(home, bin, None, &moved, None);
+        assert!(items.iter().all(|i| i.there || i.from.ends_with("vise.ini") || i.from.ends_with("x.json")), "{items:?}");
+        assert!(!items.iter().any(|i| i.from.ends_with("own.exe")), "LMB's own tools stay");
+        assert!(!bin.join("mods/Shared.asi").exists());
+        let back: Vec<Record> = going(&moved, home, bin).iter().map(|r| rehomed(r, home, bin)).collect();
+        assert_eq!(back[0].files.iter().map(|f| f.path.clone()).collect::<Vec<_>>().last(), Some(&home.join("mods/Shared.asi")));
+
+        take_back(&Done { from_dir: bin.into(), to_dir: home.into(), created, ..Default::default() });
+        assert!(!home.join("plugins/P.asi").exists() && !home.join("mods/Bin.asi").exists() && home.join("mods/Shared.asi").is_file() && bin.join("plugins/P.asi").is_file());
+    }
+
+    #[test]
+    fn a_mod_managed_beside_both_lmb_engines_stays_where_it_is() {
+        let (_t, exe) = runner::tests::lmb_fixture();
+        let new = runner::tests::lmb_native(&exe);
+        let (bin, home) = (exe.parent().unwrap(), new.parent().unwrap());
+        let recs = vec![rec("old", "t:p", bin, &["plugins/P.asi"]), rec("new", "t:p", home, &["plugins/P.asi"]), rec("only", "t:o", bin, &["plugins/O.asi"])];
+        fs::write(home.join("plugins/P.asi"), "newer").unwrap();
+        assert_eq!(going(&recs, bin, home).iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["only"]);
+        let (items, _) = plan(bin, home, None, &recs, None);
+        assert!(!items.iter().any(|i| i.from.ends_with("P.asi")) && items.iter().any(|i| i.from.ends_with("O.asi")));
     }
 
     #[test]

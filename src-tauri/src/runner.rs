@@ -248,35 +248,47 @@ pub const LMB: &str = "LMB";
 pub const CONTINUED: &str = "Vodka Continued";
 pub const LMB_LAUNCHER: &str = "larp-launcher.exe";
 
-/// LMB keeps its engine in `bin`, and its launcher, settings, saves and a second `mods` one
-/// folder up: that folder, for LMB's `bin`. A `bin` that is gone is judged by its name alone.
+/// The folder of LMB's launcher, settings and saves, for the folder of either engine. The older one is in
+/// `bin`; since 0.9 LMB's setup makes one `larp.exe` beside the launcher, and that one looks for mods and
+/// VISE beside itself, not in `bin`. A `bin` that is gone is judged by its name alone.
 pub fn lmb_home(dir: &Path) -> Option<PathBuf> {
-    let home = dir.parent().filter(|_| dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")))?;
-    let there = [LMB_LAUNCHER, "lmb.toml", r"bin\version.json"].iter().any(|f| home.join(f).is_file());
-    (there || !dir.is_dir()).then(|| home.to_path_buf())
+    if let Some(home) = dir.parent().filter(|_| dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")))
+        && ([LMB_LAUNCHER, "lmb.toml", r"bin\version.json"].iter().any(|f| home.join(f).is_file()) || !dir.is_dir())
+    {
+        return Some(home.to_path_buf());
+    }
+    dir.join(LMB_LAUNCHER).is_file().then(|| dir.to_path_buf())
 }
 
 const NOT_SET_UP: &str = "LMB has not set up the game yet. Open its launcher, finish Native Setup, then choose it again.";
 
-/// Since 0.9 LMB's setup makes one `larp.exe` beside its launcher. Mods still load from `bin`, so Palm knows
-/// that engine as `bin\larp.exe` too, whether or not an older one is still there.
+/// The engine LMB's setup made beside its launcher, which then starts that one.
 fn lmb_new(dir: &Path) -> Option<PathBuf> {
     let home = lmb_home(dir)?;
     Some(home.join("larp.exe")).filter(|e| e.is_file() && home.join(LMB_LAUNCHER).is_file())
 }
 
-/// The path Palm keeps for a runner: for LMB's launcher and the engine beside it, `bin\larp.exe`.
+/// The engine that runs when this one is chosen. For anything of LMB, also its launcher, that is the one the launcher starts.
 pub fn known_as(exe: PathBuf) -> PathBuf {
     let name = exe.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    match exe.parent() {
-        Some(home) if name == LMB_LAUNCHER || name == "larp.exe" && home.join(LMB_LAUNCHER).is_file() => home.join("bin").join("larp.exe"),
-        _ => exe,
+    let Some(dir) = exe.parent().filter(|_| name == LMB_LAUNCHER || kind(&exe) == Some(LMB)) else { return exe };
+    match lmb_new(dir) {
+        Some(new) => new,
+        None if dir.join(LMB_LAUNCHER).is_file() => dir.join("bin").join("larp.exe"),
+        None => exe,
     }
+}
+
+/// The place of LMB's other engine, whether or not it is there: mods may still lie beside it.
+pub fn lmb_other(exe: &Path) -> Option<PathBuf> {
+    let dir = exe.parent().filter(|_| kind(exe) == Some(LMB))?;
+    let home = lmb_home(dir)?;
+    Some(if same_path(&home, dir) { home.join("bin") } else { home }.join("larp.exe"))
 }
 
 /// Whether the runner is still there.
 pub fn there(exe: &Path) -> bool {
-    exe.is_file() || kind(exe) == Some(LMB) && exe.parent().and_then(lmb_new).is_some()
+    exe.is_file()
 }
 
 /// Whether a file or folder name says it is the build for LMB, which is a larp runner.
@@ -355,8 +367,7 @@ pub fn lmb_config(home: &Path) -> LmbConfig {
 }
 
 fn lmb_version(dir: &Path) -> Option<String> {
-    // The note in `bin` belongs to the older engine and stays behind.
-    lmb_new(dir).and_then(|_| lmb_release(dir)).or_else(|| lmb_noted(&dir.join("version.json")))
+    if lmb_home(dir).is_some_and(|h| same_path(&h, dir)) { lmb_release(dir) } else { lmb_noted(&dir.join("version.json")) }
 }
 
 /// The version LMB's launcher and its files are from, since 0.9.
@@ -541,9 +552,9 @@ pub(crate) fn is_running(exe: &Path, any: bool) -> bool {
     );
     let low = |p: &Path| p.to_string_lossy().to_ascii_lowercase();
     let versions = |e: &Path| (kind(e) == Some(SUSPECT)).then(|| e.parent()?.parent().map(low)).flatten();
-    // LMB's engine since 0.9 is one folder above.
-    let above = exe.parent().and_then(lmb_home).map(|h| low(&h.join("larp.exe")));
-    let sibling = |e: &Path| any && above.as_ref() == Some(&low(e)) || any && versions(e).is_some_and(|v| versions(exe) == Some(v)) || any && e.parent().map(low) == exe.parent().map(low) && e.file_name().is_some_and(|n| is_runner_name(&n.to_string_lossy()));
+    // LMB has engines in two folders.
+    let lmb = |e: &Path| (kind(e) == Some(LMB)).then(|| e.parent().and_then(lmb_home)).flatten().map(|h| low(&h));
+    let sibling = |e: &Path| any && lmb(e).is_some_and(|h| lmb(exe) == Some(h)) || any && versions(e).is_some_and(|v| versions(exe) == Some(v)) || any && e.parent().map(low) == exe.parent().map(low) && e.file_name().is_some_and(|n| is_runner_name(&n.to_string_lossy()));
     sys.processes().values().any(|p| p.exe().is_some_and(|e| low(e) == low(exe) || sibling(e)))
 }
 
@@ -613,6 +624,10 @@ pub fn inspect(exe: &Path, extra: Option<&Path>, launcher: Option<&LauncherConfi
         .or_else(|| env::var_os("LARP_MODS_DIR").filter(|v| home.is_none() && suspect.is_none() && !v.is_empty()).map(PathBuf::from))
         .or_else(|| home.as_ref().or(suspect.as_ref()).map(|h| h.join("mods")));
     let mut native_dirs: Vec<PathBuf> = from_vodka.iter().cloned().collect();
+    // LMB reads the `mods` one folder above its engine first. For the one beside its launcher that is outside LMB.
+    if home.as_ref().is_some_and(|h| same_path(h, &dir)) {
+        native_dirs.splice(0..0, dir.parent().map(|d| d.join("mods")).filter(|d| d.is_dir()));
+    }
     if let Some(h) = &suspect {
         native_dirs.push(h.join("versions").join("mods"));
         if let Some(now) = suspect_engine(h).filter(|now| !same_path(now, exe)) {
@@ -768,7 +783,7 @@ pub fn toggled_path(path: &Path, slot: Slot, enable: bool) -> Result<PathBuf> {
     let file = path.file_name().and_then(|n| n.to_str()).context("Unreadable file name")?;
     let (name, _) = active_name(file);
     let parent = path.parent().context("No parent folder")?;
-    let lmb = |scripts: Option<&Path>| slot == Slot::Script && scripts.and_then(Path::parent).is_some_and(|bin| lmb_home(bin).is_some());
+    let lmb = |scripts: Option<&Path>| slot == Slot::Script && scripts.and_then(Path::parent).is_some_and(|d| lmb_home(d).is_some());
     let in_parked = parent.file_name().is_some_and(|n| n.eq_ignore_ascii_case(".disabled") || (n.eq_ignore_ascii_case("disabled") && (lmb(parent.parent()) || (slot != Slot::Native && parent.parent().and_then(Path::parent).is_some_and(is_suspect_dir)))));
     let home = if in_parked { parent.parent().context("No parent folder")? } else { parent };
     Ok(match (enable, slot) {
@@ -1020,34 +1035,52 @@ pub mod tests {
         println!("{} {:?} {:?} running {} warnings {:?}", r.name, r.version, r.dir, r.running, r.warnings);
     }
 
+    /// What Native Setup of LMB 0.9 leaves: an engine beside the launcher, the older one still in `bin`.
+    pub fn lmb_native(old: &Path) -> PathBuf {
+        let home = lmb_home(old.parent().unwrap()).unwrap();
+        fs::write(home.join("release-manifest.json"), r#"{"version":"0.9.1"}"#).unwrap();
+        fs::write(home.join("larp.exe"), "MZ").unwrap();
+        home.join("larp.exe")
+    }
+
     #[test]
-    fn lmb_keeps_its_place_after_its_setup_moved_the_engine() {
-        let (_t, exe) = lmb_fixture();
+    fn lmb_is_the_engine_its_launcher_starts() {
+        let (t, exe) = lmb_fixture();
         let bin = exe.parent().unwrap();
         let home = bin.parent().unwrap();
         let of = |e: &Path| inspect(e, None, None).unwrap();
         // The launcher is updated, its setup not run: the older engine still starts.
         fs::write(home.join("release-manifest.json"), r#"{"version":"0.9.1"}"#).unwrap();
         let r = of(&exe);
-        assert_eq!(r.version.as_deref(), Some("0.8.1"));
+        assert_eq!((r.version.as_deref(), &r.dir), (Some("0.8.1"), &bin.to_path_buf()));
         assert!(r.warnings.iter().any(|w| w.contains("0.9.1") && w.contains("Native Setup")), "{:?}", r.warnings);
 
-        let new = home.join("larp.exe");
-        fs::write(&new, "MZ").unwrap();
-        let r = of(&exe);
-        assert_eq!((r.version.as_deref(), &r.dir), (Some("0.9.1"), &bin.to_path_buf()));
-        assert!(!r.warnings.iter().any(|w| w.contains("Native Setup")));
-        // Chosen by the launcher or the new engine, and with the old engine gone, it is the same runner.
-        fs::remove_file(&exe).unwrap();
-        fs::remove_file(bin.join("larp-znver5.exe")).unwrap();
-        for e in [home.join(LMB_LAUNCHER), new.clone()] {
-            assert_eq!(picked(e, home).unwrap(), (exe.clone(), None));
+        let new = lmb_native(&exe);
+        let all = [home.join(LMB_LAUNCHER), new.clone(), exe.clone(), bin.join("larp-znver5.exe")];
+        for e in all.clone() {
+            assert_eq!(picked(e, home).unwrap(), (new.clone(), None));
         }
-        assert!(there(&exe));
-        assert_eq!((of(&exe).name, of(&exe).version), (LMB.to_string(), Some("0.9.1".into())));
+        let r = of(&new);
+        assert_eq!((r.name.as_str(), r.version.as_deref(), &r.dir, &r.native_dir), (LMB, Some("0.9.1"), &home.to_path_buf(), &home.join("mods")));
+        assert_eq!(r.native_dirs[0], home.join("mods"));
+        assert!(!r.native_dirs.contains(&bin.join("mods")), "the new engine does not look there");
+        assert_eq!(r.data_dir, Some(home.join("data")));
+        assert!(r.vise.is_none() && !r.warnings.iter().any(|w| w.contains("Native Setup")), "the VISE in bin is not this engine's");
+        assert_eq!(lmb_other(&new), Some(exe.clone()));
+        assert_eq!(toggled_path(&home.join("scripts/s.luau"), Slot::Script, false).unwrap(), home.join("scripts/disabled/s.luau"));
+        // It looks one folder above itself first, as in LMB's own code.
+        fs::create_dir_all(t.path().join("mods")).unwrap();
+        assert_eq!(of(&new).native_dirs[..2], [t.path().join("mods"), home.join("mods")]);
+
+        // The user goes back by renaming the new engine.
+        fs::rename(&new, home.join("larp.exe.off")).unwrap();
+        for e in [all[0].clone(), new.clone(), exe.clone()] {
+            assert_eq!(known_as(e), exe);
+        }
+        assert_eq!((of(&exe).dir, of(&exe).version.as_deref()), (bin.to_path_buf(), Some("0.8.1")));
         // Before the first setup there is no engine at all.
-        fs::remove_file(&new).unwrap();
-        assert!(!there(&exe) && picked(home.join(LMB_LAUNCHER), home).unwrap_err().to_string().contains("Native Setup"));
+        fs::remove_file(&exe).unwrap();
+        assert!(picked(home.join(LMB_LAUNCHER), home).unwrap_err().to_string().contains("Native Setup"));
         assert!(!is_runner_name("larp-baker.exe") && !is_runner_name("larp-convert.exe"));
     }
 

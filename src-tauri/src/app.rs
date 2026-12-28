@@ -359,7 +359,7 @@ impl App {
     /// old version's folder would stay behind: those are offered first, see `relocate::offer`.
     fn follow(&self) -> Result<()> {
         let mut set = self.settings();
-        let mut moved = false;
+        let mut moved = self.follow_lmb(&mut set)?;
         let all = set.runner_exe.iter_mut().chain(set.targets.iter_mut().map(|t| &mut t.exe));
         for exe in all {
             let Some(now) = relocate::updated(exe) else { continue };
@@ -368,7 +368,7 @@ impl App {
             if relocate::left_behind(exe, &new, &records) > 0 {
                 continue;
             }
-            let mine: Vec<Record> = records.iter().filter(|r| runner::same_path(&r.runner_dir, &old) && !relocate::vise_stays(r, &new)).map(|r| relocate::rehomed(r, &old, &new)).collect();
+            let mine: Vec<Record> = relocate::going(&records, &old, &new).iter().map(|r| relocate::rehomed(r, &old, &new)).collect();
             self.library.put(&mine)?;
             self.rehome_sets(&old, &new);
             self.say(&format!("Suspect now starts {}, so Palm follows it", now.display()));
@@ -384,10 +384,44 @@ impl App {
         }
         Ok(())
     }
+    /// LMB's launcher starts the engine beside it once its setup made one, and the one in `bin` before that or when
+    /// the new one was taken away. Each has its mods beside itself. Palm goes along at once, because mods beside
+    /// the other engine do not load; `relocate::offer` then offers to take them along. True: `set` changed.
+    fn follow_lmb(&self, set: &mut Settings) -> Result<bool> {
+        let mut moved = false;
+        let all = set.runner_exe.iter_mut().zip([&mut set.mods_dir]).chain(set.targets.iter_mut().map(|t| (&mut t.exe, &mut t.mods_dir)));
+        for (exe, mods) in all {
+            let now = runner::known_as(exe.clone());
+            if runner::kind(exe) != Some(runner::LMB) || runner::same_path(&now, exe) || !runner::there(&now) {
+                continue;
+            }
+            let (old, new) = (exe.parent().unwrap_or(exe), now.parent().unwrap_or(&now));
+            *mods = mods.take().map(|m| relocate::shift(&m, old, new).unwrap_or(m));
+            self.say(&format!("LMB now starts {}, so Palm follows it", now.display()));
+            *exe = now;
+            set.move_skipped = None;
+            moved = true;
+        }
+        // Everything is there already, as when it was copied by hand: only the records go along.
+        if let Some(exe) = set.runner_exe.clone().filter(|e| !set.move_skipped.as_ref().is_some_and(|s| runner::same_path(s, e))) {
+            let records = self.library.load()?;
+            if let Some((other, 0)) = relocate::lmb_waiting(&exe, &records) {
+                let (old, new) = (other.parent().unwrap_or(&other), exe.parent().unwrap_or(&exe));
+                let mine: Vec<Record> = relocate::going(&records, old, new).iter().map(|r| relocate::rehomed(r, old, new)).collect();
+                if !mine.is_empty() {
+                    self.library.put(&mine)?;
+                    self.rehome_sets(old, new);
+                }
+                set.move_skipped = Some(exe);
+                moved = true;
+            }
+        }
+        Ok(moved)
+    }
     pub(crate) fn runner(&self) -> Result<Option<Runner>> {
         let s = self.settings();
-        let Some(exe) = &s.runner_exe else { return Ok(None) };
-        runner::inspect(exe, s.mods_dir.as_deref(), launcher().as_ref()).map(Some)
+        let Some(exe) = s.runner_exe.map(runner::known_as) else { return Ok(None) };
+        runner::inspect(&exe, s.mods_dir.as_deref(), launcher().as_ref()).map(Some)
     }
     /// The current runner or one of the others set up before.
     fn runner_at(&self, exe: &Path) -> Result<Runner> {
@@ -2738,8 +2772,7 @@ fn move_preview(s: Tauri<App>, from: PathBuf, to: PathBuf) -> Res<relocate::Prev
         let (old_dir, old, new, records) = s.moving(&from, &to)?;
         let controls = old.as_ref().and_then(runnerkeys::controls_file);
         let (items, missing) = relocate::plan(&old_dir, &new.dir, old.as_ref(), &records, controls.as_deref());
-        let going: Vec<Record> = records.into_iter().filter(|r| !relocate::vise_stays(r, &new.dir)).collect();
-        Ok(relocate::preview(&items, missing, &going, &old_dir))
+        Ok(relocate::preview(&items, missing, &relocate::going(&records, &old_dir, &new.dir), &old_dir))
     })()
     .map_err(text)
 }
@@ -2757,11 +2790,11 @@ async fn move_runner(app: AppHandle, from: PathBuf, to: PathBuf, parts: Vec<relo
         s.keep_saves(&new, "Before moving the mods");
         let controls = old.as_ref().and_then(runnerkeys::controls_file);
         let (items, _) = relocate::plan(&old_dir, &new.dir, old.as_ref(), &records, controls.as_deref());
-        let records: Vec<Record> = records.into_iter().filter(|r| !relocate::vise_stays(r, &new.dir)).collect();
+        let records = relocate::going(&records, &old_dir, &new.dir);
         let created = relocate::copy(&items, &parts, &new.dir, &tell)?;
         // A mod whose files were left behind stays tracked where they are.
         let part = |r: &Record| if relocate::is_loader(r) { relocate::Part::Loaders } else { relocate::Part::Mods };
-        let before: Vec<Record> = records.iter().filter(|r| runner::same_path(&r.runner_dir, &old_dir) && (parts.contains(&part(r)) || (runner::kind(&to) == Some(runner::SUSPECT) && relocate::stays(r)))).cloned().collect();
+        let before: Vec<Record> = records.iter().filter(|r| parts.contains(&part(r)) || (runner::kind(&to) == Some(runner::SUSPECT) && relocate::stays(r))).cloned().collect();
         let after: Vec<Record> = before.iter().map(|r| relocate::rehomed(r, &old_dir, &new.dir)).collect();
         if let Err(e) = s.library.put(&after) {
             relocate::remove(&created, &new.dir);
@@ -2774,7 +2807,8 @@ async fn move_runner(app: AppHandle, from: PathBuf, to: PathBuf, parts: Vec<relo
             set.mods_dir = set.mods_dir.take().map(|m| relocate::under(&m, &old_dir).map_or(m, |rel| new.dir.join(rel)));
         }
         set.targets.retain(|t| !runner::same_path(&t.exe, &to));
-        set.move_skipped = None;
+        // LMB's old files stay beside its other engine and are not offered again.
+        set.move_skipped = Some(to.clone()).filter(|t| runner::kind(t) == Some(runner::LMB));
         s.save_settings(set)?;
         s.rehome_sets(&old_dir, &new.dir);
         say(&s.data, &format!("Moved {} mods from {} to {} ({} files copied)", before.len(), old_dir.display(), new.dir.display(), created.len()));
@@ -2818,8 +2852,9 @@ async fn move_undo(app: AppHandle) -> Res<Boot> {
             set.runner_exe = done.runner_exe.clone();
             set.mods_dir = done.mods_dir.clone();
         }
-        // The user just said no to it, so it is not offered again right away.
-        set.move_skipped = Some(done.to.clone());
+        // The user just said no to it, so it is not offered again right away. LMB's engine does not load the mods
+        // where they are now, and Palm lists none of them, so there the offer stays.
+        set.move_skipped = Some(done.to.clone()).filter(|t| runner::kind(t) != Some(runner::LMB));
         s.save_settings(set)?;
         fs::remove_file(&file)?;
         say(&s.data, &format!("Undid the move to {}", done.to_dir.display()));
@@ -3124,8 +3159,11 @@ impl App {
     fn sets_file(&self) -> PathBuf {
         self.data.join("sets.json")
     }
-    /// Mod sets name files by their place, so they go along with a runner that moved. A failure never stops the move.
+    /// Mod sets name files by their place and modpacks the runner they were installed in, so they go along with a runner that moved. A failure never stops the move.
     fn rehome_sets(&self, old: &Path, new: &Path) {
+        if let Err(e) = modpacks::rehome(&self.data, old, new) {
+            self.say(&format!("The installed modpacks could not follow the runner: {e:#}"));
+        }
         let go = || -> Result<()> {
             let file = self.sets_file();
             if !file.is_file() {
@@ -4574,6 +4612,51 @@ mod tests {
         assert!(wrong(foundation::VISE, "mods/python313.dll"));
         assert!(!wrong(foundation::VISE, "bin/vise_core.dll") && !wrong("x", "mods/python313.dll"));
         assert!(is_newer("v1.0.0", ""));
+    }
+
+    #[test]
+    fn palm_follows_the_engine_lmb_starts_and_back() {
+        let (t, exe) = runner::tests::lmb_fixture();
+        let app = App::open(t.path().join("data"), true, &|| Box::new(|_| {})).unwrap();
+        let (bin, home) = (exe.parent().unwrap().to_path_buf(), exe.parent().unwrap().parent().unwrap().to_path_buf());
+        let rec = |id: &str, at: PathBuf| -> Record {
+            fs::create_dir_all(at.parent().unwrap()).unwrap();
+            fs::write(&at, id).unwrap();
+            let file = library::RecFile { sha256: fsx::sha256_file(&at).unwrap(), path: at, slot: Some(runner::Slot::Plugin), backup: None, game: false };
+            serde_json::from_value(serde_json::json!({
+                "id": id, "change": id, "info": ModInfo { uid: id.into(), name: id.into(), ..Default::default() }, "version": "1", "asset": "a.zip",
+                "runnerDir": bin, "installedAt": "", "updatedAt": "", "files": [file], "dirs": [],
+                "framework": null, "manifestId": null, "needs": [], "builds": null, "seenBuild": null, "adopted": false, "report": null
+            })).unwrap()
+        };
+        fsx::write_json(&app.data.join("installed.json"), &[rec("t:a", bin.join("plugins/A.asi"))]).unwrap();
+        app.save_settings(Settings { runner_exe: Some(exe.clone()), mods_dir: Some(bin.join("mods")), ..app.settings() }).unwrap();
+        app.follow().unwrap();
+        assert_eq!(app.settings().runner_exe, Some(exe.clone()), "hosted: nothing changes");
+
+        // Native: new installs go beside the launcher at once, and the mod left in bin waits for an answer.
+        let new = runner::tests::lmb_native(&exe);
+        assert_eq!(app.runner().unwrap().unwrap().dir, home);
+        app.follow().unwrap();
+        let set = app.settings();
+        assert_eq!((set.runner_exe, set.mods_dir, set.move_skipped), (Some(new.clone()), Some(home.join("mods")), None));
+        assert_eq!(app.library.load().unwrap()[0].runner_dir, bin);
+        assert_eq!(move_offer(&app).map(|o| (o.to, o.mods)), Some((new.clone(), 3)), "the mod and the two plugins of VISE");
+
+        // Copied over by hand: only the record goes along, and nothing is asked.
+        fs::create_dir_all(home.join("plugins")).unwrap();
+        for f in ["A.asi", "vise-luau.asi", "vise-vfs.asi"] {
+            fs::copy(bin.join("plugins").join(f), home.join("plugins").join(f)).unwrap();
+        }
+        app.follow().unwrap();
+        let all = app.library.load().unwrap();
+        assert_eq!((all.len(), &all[0].runner_dir, &all[0].files[0].path), (1, &home, &home.join("plugins/A.asi")));
+        assert!(move_offer(&app).is_none());
+
+        // Back to the engine in bin, which still has the same file.
+        fs::rename(&new, home.join("larp.exe.off")).unwrap();
+        app.follow().unwrap();
+        assert_eq!((app.settings().runner_exe, app.library.load().unwrap()[0].runner_dir.clone()), (Some(exe), bin));
     }
 
     #[test]

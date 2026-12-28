@@ -15,7 +15,7 @@ const KINDS: [name: string, file: RegExp | null, hint: string, test?: boolean][]
   ["Vodka", /[\\/]vodka[^\\/]*\.exe$/i, en("For Vodka's test builds, such as release candidates. Choose vodka.exe in the test build's folder. Its mods stay apart from the stable Vodka's."), true],
   ["Vodka Continued", CONTINUED, en("Choose vodka-continued.exe itself, not its launcher.")],
   ["Shadder", /[\\/]shadder[^\\/]*engine[^\\/]*\.exe$/i, en("Choose the engine exe inside Shadder's engine folder, not Shadder.exe.")],
-  ["LMB", /[\\/]bin[\\/]larp[^\\/]*\.exe$/i, en("larp-more-better. Choose larp-launcher.exe, or larp.exe.")],
+  ["LMB", /[\\/]larp[^\\/]*\.exe$/i, en("larp-more-better. Choose larp-launcher.exe, or larp.exe.")],
   // Its launcher or its engine: Palm finds the one from the other.
   ["Suspect", /[\\/]victory-suspect[^\\/]*\.exe$/i, en("Victory Suspect. Choose its launcher, VIctory-Suspect-Launcher.exe. Palm then finds the engine by itself and follows its updates.")],
   // The name the app gives a custom mod folder.
@@ -79,8 +79,8 @@ function useSetUp([name, file, hint, test]: Slot, target: RunnerTarget | undefin
     let vodka: RunnerTarget | undefined;
     const ok = await s.attempt(async () => {
       const boot = await api.addTarget(path, test);
-      // Suspect is chosen by its launcher and listed by its engine.
-      if (name === "Suspect") now = boot.targets.find((x) => base(x.name) === name)?.exe ?? path;
+      // Both are chosen by their launcher and listed by the engine it starts.
+      if (name === "Suspect" || name === "LMB") now = boot.targets.find((x) => base(x.name) === name)?.exe ?? path;
       s.setBoot(boot);
       // A chosen folder with Vodka in it is set up as Vodka.
       const inside = !file && boot.targets.find((x) => isVodka(x.exe) && x.dir?.toLowerCase() === path.toLowerCase().replace(/[\\/]+$/, ""));

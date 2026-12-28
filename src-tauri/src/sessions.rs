@@ -256,6 +256,7 @@ mod tests {
         log.set_modified(UNIX_EPOCH + Duration::from_secs(1_798_178_000)).unwrap();
         let s = lmb(&exe).unwrap();
         assert_eq!((s.start, s.end, s.whole), (1_798_177_244, 1_798_178_000, true));
+        assert_eq!(lmb(&runner::tests::lmb_native(&exe)).unwrap().end, s.end);
         // A log older than the start belongs to an earlier session.
         log.set_modified(UNIX_EPOCH + Duration::from_secs(1_798_000_000)).unwrap();
         assert_eq!(lmb(&exe), None);

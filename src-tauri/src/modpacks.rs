@@ -692,6 +692,18 @@ fn note(data: &Path, mut new: Here) -> Result<()> {
     fsx::write_json(&data.join(HERE), &all)
 }
 
+/// The runner's folder is another one now: the packs installed in it are followed there.
+pub(crate) fn rehome(data: &Path, old: &Path, new: &Path) -> Result<()> {
+    let mut all: Vec<Here> = fsx::read_json(&data.join(HERE)).unwrap_or_default();
+    let there: Vec<String> = all.iter().filter(|h| runner::same_path(&h.runner_dir, new)).map(|h| h.id.clone()).collect();
+    let mut going = all.iter_mut().filter(|h| runner::same_path(&h.runner_dir, old) && !there.contains(&h.id)).peekable();
+    if going.peek().is_none() {
+        return Ok(());
+    }
+    going.for_each(|h| h.runner_dir = new.to_path_buf());
+    fsx::write_json(&data.join(HERE), &all)
+}
+
 /// Stop following a pack. Its mods stay.
 #[tauri::command(async)]
 pub fn pack_forget(s: Tauri<App>, id: String) -> Res<()> {
@@ -779,6 +791,12 @@ mod tests {
         note(t.path(), here(2, r"c:\a", &["y"])).unwrap();
         let all: Vec<Here> = fsx::read_json(&t.path().join(HERE)).unwrap();
         assert_eq!(all.iter().map(|h| (h.version, h.added.join(","))).collect::<Vec<_>>(), [(2, "y,x".into()), (1, "z".into())]);
+        // Its runner moved to another folder, once to a free one and once to one that has the pack.
+        let dirs = || fsx::read_json::<Vec<Here>>(&t.path().join(HERE)).unwrap().into_iter().map(|h| h.runner_dir).collect::<Vec<_>>();
+        rehome(t.path(), Path::new(r"C:\A"), Path::new(r"C:\N")).unwrap();
+        assert_eq!(dirs(), [PathBuf::from(r"C:\N"), r"C:\B".into()]);
+        rehome(t.path(), Path::new(r"C:\N"), Path::new(r"C:\B")).unwrap();
+        assert_eq!(dirs(), [PathBuf::from(r"C:\N"), r"C:\B".into()]);
     }
 
     #[test]

@@ -53,7 +53,7 @@ impl Found {
                 if !runner::same_path(&main, &exe) && runner::there(&main) {
                     return self.runner(main, by);
                 }
-                if let Some(game) = r.dir.parent().and_then(|home| runner::lmb_config(home).game) {
+                if let Some(game) = runner::lmb_home(&r.dir).and_then(|home| runner::lmb_config(&home).game) {
                     self.game(game, "LMB's launcher");
                 }
             }
@@ -104,7 +104,7 @@ fn sweep(dir: &Path, depth: u8, local: &Path, found: &mut Found) {
             } else if runner::is_runner_name(&name) {
                 found.runner(entry.path(), "Found on this PC");
             } else if name.eq_ignore_ascii_case(runner::LMB_LAUNCHER) {
-                found.runner(dir.join("bin").join("larp.exe"), "Found on this PC"); // its bin may lie below the depth
+                found.runner(entry.path(), "Found on this PC"); // its bin may lie below the depth
             } else if runner::is_suspect_launcher(&entry.path()) && !found.runners.iter().any(|c| runner::is_suspect_launcher(&c.path)) {
                 suspect(entry.path(), local, found);
             }
@@ -175,6 +175,9 @@ mod tests {
             assert_eq!(f.runners.iter().map(|r| (r.path.clone(), r.version.as_deref())).collect::<Vec<_>>(), [(exe.clone(), Some("0.8.1"))]);
             assert_eq!(f.games.iter().map(|g| g.path.clone()).collect::<Vec<_>>(), [game.clone()]);
         }
+        let new = runner::tests::lmb_native(&exe);
+        let f = run(&t.path().join("local"), &t.path().join("roaming"), &[t.path().to_path_buf()]);
+        assert_eq!(f.runners.iter().map(|r| (r.path.clone(), r.version.as_deref())).collect::<Vec<_>>(), [(new, Some("0.9.1"))]);
     }
 
     #[test]
