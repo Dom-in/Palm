@@ -19,7 +19,7 @@ use crate::{
     compat::{self, Env, Integrity, Level, Report, Word},
     defender,
     detect, downloads::{self, Downloads, Item},
-    gamemods,
+    gamemods, good,
     fsx,
     handoff,
     known,
@@ -3425,6 +3425,8 @@ pub struct CrashInfo {
     strangers: Vec<(String, bool)>,
     /// The game's own files are the likely cause.
     incomplete: bool,
+    /// What changed since the game last ran without a crash; null when Palm saw no such session.
+    since: Option<good::Since>,
 }
 
 /// The last session and the latest save. What is not known is left out. Times are Unix seconds.
@@ -3490,6 +3492,11 @@ fn watch_sessions(app: &AppHandle) {
             }
             written = now;
         }
+        if let Some(n) = next.as_ref().filter(|n| turned && !n.live)
+            && let Err(e) = s.note_good(n)
+        {
+            say(&s.data, &format!("Could not remember the mods of the last session: {e:#}"));
+        }
         if turned {
             let _ = app.emit("played", ());
         }
@@ -3535,9 +3542,44 @@ fn last_crash(s: Tauri<App>) -> Res<Option<CrashInfo>> {
         }
         let crashed = chrono::DateTime::from_timestamp(c.at as i64, 0).unwrap_or_default().to_rfc3339();
         let newest = env.records.iter().filter(|r| !r.adopted && r.updated_at < crashed).max_by(|a, b| a.updated_at.cmp(&b.updated_at)).map(suspect);
-        Ok(Some(CrashInfo { at: c.at, named, newest, strangers, incomplete: c.incomplete }))
+        let since = good::since(&s.data, &s.library, &r.dir, env.records, c.at);
+        Ok(Some(CrashInfo { at: c.at, named, newest, strangers, incomplete: c.incomplete, since }))
     })
     .map_err(text)
+}
+
+/// Undo what changed since the game last ran without a crash.
+#[tauri::command]
+async fn undo_since(app: AppHandle) -> Res<()> {
+    let tell = progress(&app);
+    work(app, "Undoing changes", move |s| {
+        let r = s.idle_runner()?;
+        ensure!(!s.hunting(&r.dir)?, "Palm is searching for the mod that crashes the game. Finish or stop that first.");
+        let crash = saves::last_crash(&s.titles(&r)).context("There is nothing to undo any more")?;
+        let since = good::since(&s.data, &s.library, &r.dir, &s.library.load()?, crash.at).unwrap_or_default();
+        ensure!(since.mods.iter().any(|c| c.undo), "There is nothing to undo any more");
+        s.keep_saves(&r, "Before switching mods");
+        s.say(&format!("Undoing {} changes since the game last ran well", since.mods.len()));
+        good::undo(&s.library, &since.mods, &tell)
+    })
+    .await
+}
+
+impl App {
+    /// Whether the search for a crashing mod is open in this runner's folder.
+    fn hunting(&self, dir: &Path) -> Result<bool> {
+        let all: Sets = fsx::read_json(&self.sets_file())?;
+        Ok(all.hunt.is_some_and(|h| runner::same_path(&h.dir, dir)))
+    }
+    /// After a session without a crash, its mods are remembered as working.
+    fn note_good(&self, session: &sessions::Session) -> Result<()> {
+        let r = self.runner_at(&session.exe)?;
+        // During a search most mods are off, so it says little about the others.
+        if !good::ran_well(session, saves::last_crash(&self.titles(&r)).map(|c| c.at)) || self.hunting(&r.dir)? {
+            return Ok(());
+        }
+        good::note(&self.data, &r.dir, &self.library.load()?, session.end)
+    }
 }
 
 const OPTIONS_MOST: u64 = 512 << 10;
@@ -4275,7 +4317,7 @@ pub fn run() {
             download, site_open, site_close, list_downloads, download_action, prepare, choose, discard, install, installed, still_works, uninstall_preview,
             uninstall, set_enabled, check_updates, set_keep, set_source, rename_mod, merge_mods, own_matches, link_mod, mod_files, foundations, place_check, move_file, toggle_file, toggle_vise, suspect_keep_off, adopt, adopt_base, keybindings, keys_switch, keys_in_game, keyboard, vicehook_keys, stream_deck, stream_deck_save, stream_deck_install, stream_deck_link, stream_deck_export, program_icon, backups, restore_backup,
             purge_backups, log_tail, diagnostics, clear_cache, app_update, app_update_install, open_url, blocked, allow_blocked, open_protection_history, restart_app, reveal,
-            start_game, save_list, save_now, save_restore, save_forget, mod_sets, set_action, hunt_state, hunt_action, last_crash, last_played,
+            start_game, save_list, save_now, save_restore, save_forget, mod_sets, set_action, hunt_state, hunt_action, last_crash, undo_since, last_played,
             options_list, options_read, options_write, browser_files, palm_notes, notes_seen, vodka_seen, add_target, set_runner_test, forget_target, copy_preview, copy_mods, copy_undo, game_mods, move_preview, move_runner, move_undo, move_keep, share_saves, runner_saves, saves_missing_mods, import_saves,
             github_state, github_sign_in, github_sign_out, github_device_start, github_device_wait, github_device_cancel, ai_context,
             report::report_state, report::report_make, report::report_send, report::report_mail, report::report_answer, report::report_reopen, report::report_seen, report::report_retry, report::report_drop, report::report_save,

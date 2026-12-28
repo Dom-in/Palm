@@ -8,6 +8,7 @@ pub mod detect;
 pub mod downloads;
 pub mod foundation;
 pub mod fsx;
+pub mod good;
 pub mod handoff;
 pub mod hunt;
 pub mod gamemods;

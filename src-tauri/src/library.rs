@@ -1051,6 +1051,45 @@ mod tests {
     }
 
     #[test]
+    fn what_changed_since_the_game_last_ran_well_can_be_undone() {
+        use crate::good::{self, Kind};
+        let mut f = Fx::new();
+        let data = f.t.path().join("data");
+        fs::create_dir_all(&data).unwrap();
+        let later = crate::net::unix() + 60;
+        f.install("same", &[("mods/same.asi", "MZ")]).unwrap();
+        f.install("updated", &[("mods/up.asi", "MZ1")]).unwrap();
+        let off = f.install("off", &[("mods/off.asi", "MZ")]).unwrap();
+        f.lib.set_enabled(&off.id, false).unwrap();
+        let dir = f.runner().dir;
+        let since = |f: &Fx, crash| good::since(&data, &f.lib, &dir, &f.lib.load().unwrap(), crash);
+        assert!(since(&f, later).is_none(), "nothing is known yet");
+        good::note(&data, &dir, &f.lib.load().unwrap(), 100).unwrap();
+        assert!(since(&f, later).unwrap().mods.is_empty());
+
+        let before = f.snapshot();
+        f.install("updated", &[("mods/up.asi", "MZ2")]).unwrap();
+        f.install("updated", &[("mods/up.asi", "MZ3")]).unwrap();
+        f.install("new", &[("mods/new.asi", "MZ")]).unwrap();
+        f.lib.set_enabled(&off.id, true).unwrap();
+        assert!(since(&f, 99).is_none(), "it ran well after that crash");
+        let s = since(&f, later).unwrap();
+        let mut got: Vec<_> = s.mods.iter().map(|c| (c.name.as_str(), c.kind, c.undo)).collect();
+        got.sort_by_key(|c| c.0);
+        assert_eq!(got, [("new", Kind::New, true), ("off", Kind::On, true), ("updated", Kind::Updated, true)]);
+
+        good::undo(&f.lib, &s.mods, &|_, _, _| {}).unwrap();
+        assert_eq!(f.read("mods/up.asi"), "MZ1", "the version from then, not the one before the last");
+        let all = f.lib.load().unwrap();
+        let of = |uid: &str| all.iter().find(|r| r.info.uid == uid).unwrap();
+        assert_eq!((of("new").state(), of("off").state(), of("same").state()), (State::Off, State::Off, State::On));
+        assert!(of("updated").keep && !of("same").keep);
+        assert!(since(&f, later).unwrap().mods.is_empty());
+        f.lib.uninstall(&of("new").id, false, &|_, _, _| {}).unwrap();
+        assert_eq!(f.snapshot(), before);
+    }
+
+    #[test]
     fn a_power_cut_during_update_leaves_the_old_version_working() {
         let mut f = Fx::new();
         f.install("a", &[("mods/a.asi", "MZ1"), ("mods/b.dll", "MZ1")]).unwrap();

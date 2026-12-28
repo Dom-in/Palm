@@ -211,6 +211,21 @@ export function App() {
     void api.stars().then(setStars, () => {});
   }, []);
   useEffect(() => stayCounted(setOpen), []);
+  // The game has just ended. If it crashed, Home says what may be the cause; elsewhere a message leads there.
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  const crashTold = useRef(0);
+  useEffect(() => {
+    const off = listen("played", async () => {
+      const [c, h] = await Promise.all([api.lastCrash(), api.hunt()]).catch(() => [null, null] as const);
+      // An older one was there before this session.
+      if (!c || h || c.at === crashTold.current || Date.now() / 1000 - c.at > 120) return;
+      crashTold.current = c.at;
+      await reload();
+      if (pageRef.current !== "home") toast(t("The game crashed"), true, { label: t("Show"), run: () => goTo.current("home") });
+    });
+    return () => void off.then((f) => f());
+  }, [reload, toast]);
   const star = useCallback(
     async (target: string, on: boolean) => {
       await attempt(async () => {

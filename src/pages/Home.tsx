@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { ArrowRight, Compass, Clock, Download, ExternalLink, FolderOpen, Gamepad2, Hourglass, Layers, Play, RefreshCw } from "lucide-react";
-import { ago, api, isProgram, lasted, VICEHOOK, VISE, type Crash, type Played, type Settings, type Spot } from "../api";
+import { ago, api, isProgram, lasted, VICEHOOK, VISE, type Changed, type Crash, type Played, type Settings, type Spot } from "../api";
 import { Button, gameMoved, playLabel, Restart, SourceMark, Switch, useStore } from "../ui";
 import logo from "../logo.svg";
 import { useHunt } from "./Hunt";
@@ -128,13 +128,31 @@ function HuntNote() {
   );
 }
 
-/** Vodka's own crash report, read for names of mods. Being named is a hint, not proof. */
+const changed = (m: Changed) =>
+  m.kind === "new"
+    ? t("{name} (new)", { name: m.name })
+    : m.kind === "on"
+      ? t("{name} (switched on)", { name: m.name })
+      : m.from && m.to && m.from !== m.to
+        ? t("{name} (updated from {from} to {to})", { name: m.name, from: m.from, to: m.to })
+        : t("{name} (updated)", { name: m.name });
+
+/** The runner's own crash report, read for names of mods. Being named is a hint, not proof. */
 function CrashNote() {
   const s = useStore();
   const [c, setC] = useState<Crash | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState("");
+  const hunting = !!useHunt();
   useEffect(() => void api.lastCrash().then(setC, () => setC(null)), [s.tick]);
-  if (!c) return null;
+  // During a search the crashes are part of it, and its mods must stay as they are.
+  if (!c || hunting) return null;
+  const since = c.since?.mods ?? [];
+  const act = async (what: string, f: () => Promise<unknown>, done: string) => {
+    setBusy(what);
+    await s.attempt(f, done);
+    await s.reload();
+    setBusy("");
+  };
   const others = c.strangers;
   const left = others.filter(([, beside]) => beside).map(([n]) => n);
   const pick = c.named[0] ?? (c.incomplete || others.length ? null : c.newest);
@@ -148,26 +166,34 @@ function CrashNote() {
           ? t("Its crash report mentions {names}. That is a hint, not proof.", { names: c.named.map((n) => n.name).join(", ") })
           : others.length
             ? t("Its crash report mentions {names}, which is not among your mods now. It may belong to a mod you have removed since. That is a hint, not proof.", { names: others.map(([n]) => n).join(", ") })
-            : pick
+            : pick && !since.length
             ? t("Its crash report names none of your mods. The last one you changed before it was {name}.", { name: pick.name })
             : t("Its crash report names none of your mods.")}
         {pick && !pick.on ? ` ${t("{name} is off now.", { name: pick.name })}` : ""}
         {left.length > 0 && ` ${t("Still in your runner's folder, so it may still load: {names}.", { names: left.join(", ") })}`}
         {c.incomplete && (others.length > 0 || c.named.length > 0) && ` ${t("If it crashes again without that mod, check that your game files were copied completely: code 0x80000003 can also mean a missing or incomplete game file, such as appdata0.rpf.")}`}
+        {since.length > 0 && (
+          <>
+            <br />
+            {t("Changed since the game last ran without a crash, {when}: {mods}.", { when: ago(c.since!.at), mods: since.map(changed).join(", ") })}
+          </>
+        )}
       </p>
       <div className="row">
-        {pick?.id && pick.on && (
+        {since.some((m) => m.undo) && (
           <Button
-            busy={busy}
-            disabled={s.boot.runner?.running}
-            onClick={async () => {
-              setBusy(true);
-              await s.attempt(() => api.setEnabled(pick.id!, false), t("{name} is off", { name: pick.name }));
-              await s.reload();
-              setBusy(false);
-            }}
+            kind="main"
+            busy={busy === "undo"}
+            disabled={!!busy || s.boot.runner?.running}
+            title={t("New mods and those switched on are turned off. Updated ones go back to the version from then and stay at it until you update them yourself.")}
+            onClick={() => void act("undo", api.undoSince, t("The changes are undone. Start the game to see whether it still crashes."))}
           >
-            {t("Turn it off")}
+            {t("Undo these changes")}
+          </Button>
+        )}
+        {pick?.id && pick.on && (!since.length || c.named.length > 0) && (
+          <Button busy={busy === "off"} disabled={!!busy || s.boot.runner?.running} onClick={() => void act("off", () => api.setEnabled(pick.id!, false), t("{name} is off", { name: pick.name }))}>
+            {since.length ? t("Turn off {name}", { name: pick.name }) : t("Turn it off")}
           </Button>
         )}
         <Button onClick={() => s.go("installed", "hunt")}>{t("Find the mod")}</Button>

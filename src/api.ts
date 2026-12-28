@@ -166,7 +166,9 @@ export type ModSets = { sets: { name: string; active: boolean; /** Names. */ mod
 /** The search for a mod that crashes the game. `left`: starts of the game still needed at most. `fixed` stays on all the time. */
 export type Hunt = { state: "try" | "found" | "none"; run: number; left: number; on: string[]; all: number; suspects: number; found: string[]; fixed: string[] };
 export type Suspect = { id: string | null; name: string; on: boolean };
-export type Crash = { at: number; named: Suspect[]; newest: Suspect | null; /** Libraries in it that are none of the mods Palm sees, and whether each still lies beside the runner. */ strangers: [string, boolean][]; /** The game's own files are the likely cause. */ incomplete: boolean };
+export type Crash = { at: number; named: Suspect[]; newest: Suspect | null; /** Libraries in it that are none of the mods Palm sees, and whether each still lies beside the runner. */ strangers: [string, boolean][]; /** The game's own files are the likely cause. */ incomplete: boolean; /** Null when Palm has not seen the game run without a crash before. */ since: { at: number; mods: Changed[] } | null };
+/** A mod that changed since the game last ran without a crash. `undo`: Palm can undo that. */
+export type Changed = { id: string; name: string; kind: "new" | "updated" | "on"; from: string | null; to: string | null; undo: boolean };
 /** The last session and the latest save. What is not known is null. Times are Unix seconds. */
 export type Played = {
   running: boolean;
@@ -524,6 +526,7 @@ export const api = {
   /** `ran` and `crashed` answer a try; `stop` puts every mod back, `done` leaves the found one off. */
   huntAction: (action: "start" | "ran" | "crashed" | "undo" | "stop" | "done") => invoke<void>("hunt_action", { action }),
   lastCrash: () => invoke<Crash | null>("last_crash"),
+  undoSince: () => invoke<void>("undo_since"),
   lastPlayed: () => invoke<Played>("last_played"),
   optionFiles: (id: string) => invoke<string[]>("options_list", { id }),
   readOptions: (id: string, path: string) => invoke<string>("options_read", { id, path }),
