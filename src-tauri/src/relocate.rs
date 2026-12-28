@@ -470,6 +470,21 @@ pub fn rehomed(rec: &Record, old_dir: &Path, new_dir: &Path) -> Record {
     if r.framework.as_deref() == Some("vise") && runner::is_suspect_dir(new_dir) {
         r.files.iter_mut().for_each(|f| f.backup = None);
     }
+    // Another build was there already and is kept, so the old folder's version is not the one that loads.
+    let hash = |f: &library::RecFile| f.locate().and_then(|(at, _)| fsx::sha256_file(&at).ok());
+    let mut other = false;
+    for (was, now) in rec.files.iter().zip(&mut r.files).filter(|(was, now)| was.path != now.path && !was.game && !library::is_settings(&was.path)) {
+        if let (Some(a), Some(b)) = (hash(was), hash(now))
+            && a != b
+        {
+            (now.sha256, other) = (b, true);
+        }
+    }
+    if other {
+        // An unknown version is offered the newest one.
+        let bundle: serde_json::Value = fsx::read_json(&new_dir.join("vise-bundle.json")).unwrap_or_default();
+        r.version = bundle["version"].as_str().filter(|_| r.framework.as_deref() == Some("vise")).map(|v| format!("v{v}"));
+    }
     r
 }
 
@@ -561,6 +576,25 @@ mod tests {
         assert_eq!(going(&recs, bin, home).iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["only"]);
         let (items, _) = plan(bin, home, None, &recs, None);
         assert!(!items.iter().any(|i| i.from.ends_with("P.asi")) && items.iter().any(|i| i.from.ends_with("O.asi")));
+    }
+
+    /// Copied to the new engine by hand, then updated beside the old one.
+    #[test]
+    fn a_different_build_in_the_new_folder_is_kept_and_not_called_the_old_version() {
+        let (_t, exe) = runner::tests::lmb_fixture();
+        let new = runner::tests::lmb_native(&exe);
+        let (bin, home) = (exe.parent().unwrap(), new.parent().unwrap());
+        let mut vise = rec("vise", foundation::VISE, bin, &["vise_core.dll"]);
+        vise.framework = Some("vise".into());
+        let recs = [vise, rec("other", "t:o", bin, &["plugins/O.asi"]), rec("same", "t:s", bin, &["mods/S.asi"]), rec("set", "t:i", bin, &["mods/I.asi", "mods/I.ini"])];
+        for (f, text) in [("vise_core.dll", "older"), ("vise-bundle.json", r#"{"version":"1.1.0"}"#), ("plugins/O.asi", "older"), ("mods/S.asi", "mods/S.asi"), ("mods/I.asi", "mods/I.asi"), ("mods/I.ini", "mine")] {
+            fs::create_dir_all(home.join(f).parent().unwrap()).unwrap();
+            fs::write(home.join(f), text).unwrap();
+        }
+        let moved: Vec<Record> = recs.iter().map(|r| rehomed(r, bin, home)).collect();
+        assert_eq!(moved.iter().map(|r| r.version.as_deref()).collect::<Vec<_>>(), [Some("v1.1.0"), None, Some("1"), Some("1")]);
+        assert!(moved.iter().all(|r| r.changed().is_empty()), "not taken for the user's own build");
+        assert_eq!(fs::read_to_string(home.join("plugins/O.asi")).unwrap(), "older");
     }
 
     #[test]
