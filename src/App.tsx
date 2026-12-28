@@ -728,16 +728,16 @@ export function App() {
                 </button>
               );
             })}
-            <button type="button" aria-label={t("Search")} title={`${t("Search")} (${t("Ctrl K")})`} onClick={() => setFinding(true)}>
-              <Search size={21} />
-              {wide && <span>{t("Search")}</span>}
-            </button>
             <button type="button" aria-label={t("Key bindings")} title={t("Key bindings")} aria-current={page === "keys" && !mod ? "page" : undefined} onClick={() => {
                 if (page !== "keys" || mod) play("nav");
                 store.go("keys");
               }}>
               <Keyboard size={21} />
               {wide && <span>{t("Key bindings")}</span>}
+            </button>
+            <button type="button" aria-label={t("Search")} title={`${t("Search")} (${t("Ctrl K")})`} onClick={() => setFinding(true)}>
+              <Search size={21} />
+              {wide && <span>{t("Search")}</span>}
             </button>
             <div className="push" />
             {palmUpdate && !updating && (
