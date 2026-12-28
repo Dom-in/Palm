@@ -265,6 +265,7 @@ export const zh: Record<string, string> = {
   "1 mod in this set": "此组合中有 1 个模组",
   "{n} mods in this set": "此组合中有 {n} 个模组",
   "Palm finds the mod that crashes the game with you.": "Palm 和你一起找出导致游戏崩溃的模组。",
+  "Your mods changed since the search began, so Palm started it over. Start the game once more.": "查找开始后你的模组有变动，所以 Palm 已重新开始查找。请再启动一次游戏。",
   "Your mods were switched since this try, so it does not count. Palm has set them up again. Start the game once more.": "这次尝试之后你的模组有过切换，所以不算数。Palm 已重新设置好，请再启动一次游戏。",
   "Palm is searching for the mod that crashes the game. Finish or stop that first.": "Palm 正在查找导致游戏崩溃的模组。请先完成或停止查找。",
   "A search on your other runner is still open. Switch to that runner and finish it first.": "你的另一个运行器上还有未完成的查找。请先切换过去并完成它。",

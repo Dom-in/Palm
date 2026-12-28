@@ -394,18 +394,20 @@ export function App() {
   const palmAsked = useRef(false);
   useEffect(() => {
     if (auto === undefined) return;
-    const check = (first: boolean) =>
-      api.appUpdate().then(
+    const check = (first: boolean) => {
+      // Only the check at the start locks, also when it had no connection: a later one would take away what is being worked on.
+      const start = !palmAsked.current;
+      palmAsked.current = true;
+      return api.appUpdate().then(
         (v) => {
-          // Only the first answer locks: later ones would take away what is being worked on.
-          if (v?.must && !palmAsked.current) setTooOld(v.installed ? "update" : "download");
-          palmAsked.current = true;
+          if (v?.must && start) setTooOld(v.installed ? "update" : "download");
           if (!auto && !v?.must) return;
           setPalmUpdate(v?.version ?? null);
           if (v?.installed && auto && first) void updatePalm();
         },
         () => {}, // offline, or a copy that was not installed
       );
+    };
     void check(performance.now() < 20_000);
     const t = setInterval(() => void check(false), 4 * 3600_000);
     return () => clearInterval(t);

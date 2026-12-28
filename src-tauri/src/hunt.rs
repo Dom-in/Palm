@@ -21,12 +21,17 @@ use crate::{
 pub struct Group {
     pub names: Vec<String>,
     pub files: Vec<PathBuf>,
+    /// The records of these mods, which stay the same through an update.
+    ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Hunt {
     pub dir: PathBuf,
+    pub exe: PathBuf,
+    /// Every file that could be switched when it began, on or off.
+    seen: Vec<PathBuf>,
     /// What was on when it began.
     pub before: Set,
     groups: Vec<Group>,
@@ -62,7 +67,7 @@ impl Hunt {
             }
             match of.iter_mut().find(|(i, _)| owner.is_some_and(|o| i.contains(&o))) {
                 Some((_, g)) => g.files.push(at),
-                None => of.push((owner.into_iter().collect(), Group { names: vec![owner.map_or(f.name, |o| here[o].info.name.clone())], files: vec![at] })),
+                None => of.push((owner.into_iter().collect(), Group { names: vec![owner.map_or(f.name, |o| here[o].info.name.clone())], files: vec![at], ids: vec![] })),
             }
         }
         // A mod without the one it needs would do nothing, and so look innocent.
@@ -82,7 +87,16 @@ impl Hunt {
             }
         }
         fixed.dedup();
-        Ok(Hunt { dir: r.dir.clone(), before, groups: of.into_iter().map(|(_, g)| g).collect(), fixed, answers: vec![] })
+        let groups = of.into_iter().map(|(who, g)| Group { ids: who.into_iter().map(|i| here[i].id.clone()).collect(), ..g }).collect();
+        let seen = sets::all(r, records)?.into_iter().map(|(_, at)| at).collect();
+        Ok(Hunt { dir: r.dir.clone(), exe: r.exe.clone(), seen, before, groups, fixed, answers: vec![] })
+    }
+
+    /// Whether there is a file the search does not know, as after an update, or one is on that was off before.
+    /// Such a file was on in every try or in none, so the answers say nothing about it.
+    pub fn outdated(&self, r: &Runner, records: &[Record]) -> Result<bool> {
+        let has = |l: &[PathBuf], p: &Path| l.iter().any(|x| same(x, p));
+        Ok(sets::all(r, records)?.iter().any(|(f, at)| !has(&self.seen, at) || (f.enabled && !has(&self.before.files, at))))
     }
 
     pub fn len(&self) -> usize {
@@ -127,7 +141,7 @@ impl Hunt {
             Step::Found(x) => *i == x,
             Step::NotThese => true,
         };
-        let parked: Vec<&PathBuf> = (0..self.groups.len()).filter(off).flat_map(|i| &self.groups[i].files).collect();
+        let parked: Vec<&Group> = (0..self.groups.len()).filter(off).map(|i| &self.groups[i]).collect();
         self.with_new(r, records, &parked)
     }
 
@@ -136,15 +150,21 @@ impl Hunt {
         self.with_new(r, records, &[])
     }
 
-    fn with_new(&self, r: &Runner, records: &[Record], parked: &[&PathBuf]) -> Result<Set> {
+    fn with_new(&self, r: &Runner, records: &[Record], parked: &[&Group]) -> Result<Set> {
         let has = |l: &[PathBuf], p: &Path| l.iter().any(|x| same(x, p));
-        let mut files: Vec<PathBuf> = self.before.files.iter().filter(|f| !parked.iter().any(|p| same(p, f))).cloned().collect();
-        files.extend(sets::now(r, records)?.files.into_iter().filter(|f| !has(&self.before.files, f)));
+        let mut files: Vec<PathBuf> = self.before.files.iter().filter(|f| !parked.iter().any(|g| has(&g.files, f))).cloned().collect();
+        // An update of a mod that is off for this try is off too. It comes back on together with the mod.
+        let mine = |f: &Path| records.iter().any(|x| x.owns(f) && self.groups.iter().any(|g| g.ids.contains(&x.id) && !parked.contains(&g)));
+        for (f, at) in sets::all(r, records)? {
+            if !has(&self.before.files, &at) && (f.enabled || (!has(&self.seen, &at) && mine(&f.path))) {
+                files.push(at);
+            }
+        }
         Ok(Set { files, vise: self.before.vise })
     }
 
     pub fn rehome(&mut self, old: &Path, new: &Path) {
-        for f in self.before.files.iter_mut().chain(self.groups.iter_mut().flat_map(|g| &mut g.files)).chain([&mut self.dir]) {
+        for f in self.before.files.iter_mut().chain(self.groups.iter_mut().flat_map(|g| &mut g.files)).chain(&mut self.seen).chain([&mut self.dir, &mut self.exe]) {
             if let Some(to) = crate::relocate::shift(f, old, new) {
                 *f = to;
             }
@@ -163,7 +183,7 @@ mod tests {
     use std::fs;
 
     fn of(n: usize) -> Hunt {
-        Hunt { groups: (0..n).map(|i| Group { names: vec![i.to_string()], files: vec![] }).collect(), ..Default::default() }
+        Hunt { groups: (0..n).map(|i| Group { names: vec![i.to_string()], ..Default::default() }).collect(), ..Default::default() }
     }
 
     /// Play until there is an answer. `crash` says whether the game crashes with these on.

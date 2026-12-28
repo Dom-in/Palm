@@ -920,6 +920,7 @@ export const de: Record<string, string> = {
   "1 mod in this set": "1 Mod in diesem Set",
   "{n} mods in this set": "{n} Mods in diesem Set",
   "Palm finds the mod that crashes the game with you.": "Palm findet mit dir den Mod, der das Spiel abstürzen lässt.",
+  "Your mods changed since the search began, so Palm started it over. Start the game once more.": "Deine Mods haben sich seit Beginn der Suche geändert, darum hat Palm sie neu begonnen. Starte das Spiel noch einmal.",
   "Your mods were switched since this try, so it does not count. Palm has set them up again. Start the game once more.": "Deine Mods wurden seit diesem Versuch umgeschaltet, darum zählt er nicht. Palm hat sie neu eingestellt. Starte das Spiel noch einmal.",
   "Palm is searching for the mod that crashes the game. Finish or stop that first.": "Palm sucht gerade den Mod, der das Spiel abstürzen lässt. Beende die Suche zuerst oder brich sie ab.",
   "A search on your other runner is still open. Switch to that runner and finish it first.": "Auf deinem anderen Runner läuft noch eine Suche. Wechsle dorthin und beende sie zuerst.",

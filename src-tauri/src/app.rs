@@ -246,6 +246,9 @@ pub struct App {
     device: Mutex<Option<signin::Device>>,
     /// The error Palm itself stopped at last time, until it was offered for a report.
     pub(crate) crashed: Mutex<Option<String>>,
+    /// LMB's engine the user said "later" to about taking the mods along. Asked again at the next start: until then
+    /// the game does not load them.
+    later: Mutex<Option<PathBuf>>,
 }
 
 pub(crate) type Res<T> = std::result::Result<T, String>;
@@ -722,6 +725,9 @@ struct MoveDone {
 fn move_offer(s: &App) -> Option<relocate::Offer> {
     let set = s.settings();
     let exe = set.runner_exe.as_deref()?;
+    if lock(&s.later).as_ref().is_some_and(|l| runner::same_path(l, exe)) {
+        return None;
+    }
     let records = s.library.load().ok()?;
     if s.data.join(MOVED).is_file() || !relocate::maybe(Some(exe), &records) {
         return None;
@@ -871,6 +877,7 @@ fn save_settings(s: Tauri<App>, settings: Settings) -> Res<Boot> {
         new.links = old.links.clone();
         // The window may still hold the settings from before it was read.
         new.seen_vodka |= old.seen_vodka;
+        s.put_off(&mut new, &old);
         // What happened before the yes is not sent.
         let agreed = new.crash_reports == Some(true) && old.crash_reports != Some(true);
         new.crash_from = if agreed { crate::net::unix() } else { old.crash_from };
@@ -3301,6 +3308,21 @@ fn hunt_state(s: Tauri<App>) -> Res<Option<HuntView>> {
 }
 
 impl App {
+    /// For LMB, "later" is not "never", and what Palm noted itself stays.
+    fn put_off(&self, new: &mut Settings, old: &Settings) {
+        if new.move_skipped.as_deref().and_then(runner::kind) == Some(runner::LMB) {
+            if new.move_skipped != old.move_skipped {
+                *lock(&self.later) = new.move_skipped.take();
+            }
+            new.move_skipped = old.move_skipped.clone();
+        }
+    }
+    /// Whether the user can still switch to the runner of this search.
+    fn reachable(&self, h: &Hunt) -> bool {
+        let s = self.settings();
+        let mut all = s.runner_exe.iter().chain(s.targets.iter().map(|t| &t.exe));
+        all.any(|e| runner::same_path(e, &h.exe)) && self.runner_at(&h.exe).is_ok()
+    }
     /// Run under `change`. `start`, then `ran` or `crashed` after each try, `undo` for the last answer,
     /// `stop` to put everything back, or `done` to leave the found mod off.
     pub(crate) fn hunt_now(&self, action: &str) -> Result<()> {
@@ -3308,7 +3330,15 @@ impl App {
         let mut all: Sets = fsx::read_json(&file)?;
         let (r, records) = (self.idle_runner()?, self.library.load()?);
         if action == "start" {
-            let open = all.hunt.as_ref().filter(|h| h.dir.is_dir());
+            if let Some(h) = all.hunt.take_if(|h| !runner::same_path(&h.dir, &r.dir) && !self.reachable(h)) {
+                // No one can switch to that runner any more, as to LMB's older engine, so its search ends here.
+                match self.runner_at(&h.exe) {
+                    Ok(old) => sets::apply(&old, &records, &h.back(&old, &records)?)?,
+                    Err(e) => self.say(&format!("The mods in {} could not be put back: {e:#}", h.dir.display())),
+                }
+                fsx::write_json(&file, &all)?;
+            }
+            let open = all.hunt.as_ref();
             ensure!(open.is_none_or(|h| !runner::same_path(&h.dir, &r.dir)), "Palm is already searching.");
             ensure!(open.is_none(), "A search on your other runner is still open. Switch to that runner and finish it first.");
             let h = Hunt::start(&r, &records)?;
@@ -3326,6 +3356,15 @@ impl App {
             "start" => go(h),
             "ran" | "crashed" => {
                 ensure!(matches!(h.step(), Step::Try { .. }), "The search is over already");
+                if h.outdated(&r, &records)? {
+                    sets::apply(&r, &records, &h.back(&r, &records)?)?;
+                    let r = self.idle_runner()?;
+                    let new = Hunt::start(&r, &records)?;
+                    sets::apply(&r, &records, &new.want(&r, &records)?)?;
+                    *h = new;
+                    fsx::write_json(&file, &all)?;
+                    bail!("Your mods changed since the search began, so Palm started it over. Start the game once more.");
+                }
                 if !sets::matches(&r, &records, &h.want(&r, &records)?)? {
                     go(h)?;
                     bail!("Your mods were switched since this try, so it does not count. Palm has set them up again. Start the game once more.");
@@ -4046,6 +4085,7 @@ impl App {
             notice: Mutex::default(),
             device: Mutex::default(),
             crashed: Mutex::default(),
+            later: Mutex::default(),
             data,
         };
         // Undoing an interrupted change is only safe while no other Palm is in the middle of one.
@@ -4352,6 +4392,97 @@ mod tests {
         s.hunt_now("crashed").unwrap();
         s.hunt_now("stop").unwrap();
         assert_eq!(all(), [true, true, true, false], "back to how it was");
+    }
+
+    #[test]
+    fn a_search_starts_over_when_a_mod_was_updated() {
+        let t = tempfile::tempdir().unwrap();
+        let s = App::open(t.path().join("data"), true, &|| Box::new(|_| {})).unwrap();
+        let (_f, runner) = crate::runner::tests::fixture();
+        let (dir, mods) = (runner.parent().unwrap().to_path_buf(), runner.parent().unwrap().join("mods"));
+        s.save_settings(Settings { runner_exe: Some(runner), ..s.settings() }).unwrap();
+        for f in ["a.asi", "b.asi", "off.asi.disabled"] {
+            fs::write(mods.join(f), f).unwrap();
+        }
+        let rec = |file: &str| -> Record {
+            serde_json::from_value(serde_json::json!({
+                "id": "a", "change": "a", "info": ModInfo { uid: "t:a".into(), name: "a".into(), ..Default::default() }, "version": "1", "asset": "a.zip",
+                "runnerDir": dir, "installedAt": "", "updatedAt": "", "files": [{ "path": mods.join(file), "sha256": "", "slot": "native", "backup": null }], "dirs": [],
+                "framework": null, "manifestId": null, "needs": [], "builds": null, "seenBuild": null, "adopted": false, "report": null
+            }))
+            .unwrap()
+        };
+        fsx::write_json(&s.data.join("installed.json"), &[rec("a.asi")]).unwrap();
+        let there = |f: &str| mods.join(f).exists();
+        s.hunt_now("start").unwrap();
+        s.hunt_now("ran").unwrap();
+        // The new version has another file name and is off, as the mod was.
+        s.hunt_now("undo").unwrap();
+        fs::remove_file(mods.join("a.asi.disabled")).unwrap();
+        fs::write(mods.join("a-2.asi.disabled"), "2").unwrap();
+        s.library.put(&[rec("a-2.asi")]).unwrap();
+        let over = |s: &App| assert!(s.hunt_now("ran").unwrap_err().to_string().contains("started it over"));
+        over(&s);
+        assert!(!there("a-2.asi") && !there("b.asi"));
+        s.hunt_now("ran").unwrap();
+        assert!(there("a-2.asi") != there("b.asi"), "the new file is under test");
+        // One the user had off is on now: it was in none of the tries before.
+        fs::rename(mods.join("off.asi.disabled"), mods.join("off.asi")).unwrap();
+        over(&s);
+        assert!(!there("a-2.asi") && !there("b.asi") && !there("off.asi"));
+        s.hunt_now("stop").unwrap();
+        assert!(there("a-2.asi") && there("b.asi") && there("off.asi"));
+    }
+
+    #[test]
+    fn later_to_lmbs_move_asks_again_at_the_next_start() {
+        let (t, exe) = runner::tests::lmb_fixture();
+        let open = || App::open(t.path().join("data"), true, &|| Box::new(|_| {})).unwrap();
+        let app = open();
+        fs::write(exe.parent().unwrap().join("mods/A.asi"), "a").unwrap();
+        app.save_settings(Settings { runner_exe: Some(exe.clone()), ..app.settings() }).unwrap();
+        let new = runner::tests::lmb_native(&exe);
+        app.follow().unwrap();
+        assert!(move_offer(&app).is_some());
+        let old = app.settings();
+        let mut set = Settings { move_skipped: Some(new), ..old.clone() };
+        app.put_off(&mut set, &old);
+        app.save_settings(set).unwrap();
+        assert!(move_offer(&app).is_none(), "quiet until Palm closes");
+        drop(app);
+        let app = open();
+        app.follow().unwrap();
+        assert!(move_offer(&app).is_some(), "asked again");
+    }
+
+    #[test]
+    fn lmbs_new_engine_ends_the_search_beside_the_old_one() {
+        let (t, exe) = runner::tests::lmb_fixture();
+        let app = App::open(t.path().join("data"), true, &|| Box::new(|_| {})).unwrap();
+        let a = exe.parent().unwrap().join("plugins/A.asi");
+        fs::create_dir_all(a.parent().unwrap()).unwrap();
+        fs::write(&a, "a").unwrap();
+        app.save_settings(Settings { runner_exe: Some(exe.clone()), ..app.settings() }).unwrap();
+        app.hunt_now("start").unwrap();
+        assert!(!a.exists());
+        // Another runner that is still set up keeps its search.
+        let (_f, other) = crate::runner::tests::fixture();
+        fs::write(other.parent().unwrap().join("mods/x.asi"), "x").unwrap();
+        let old = Target { exe: exe.clone(), ..Default::default() };
+        app.save_settings(Settings { runner_exe: Some(other), targets: vec![old], ..app.settings() }).unwrap();
+        assert!(app.hunt_now("start").unwrap_err().to_string().contains("still open"));
+
+        let new = runner::tests::lmb_native(&exe);
+        app.save_settings(Settings { runner_exe: Some(exe), targets: vec![], ..app.settings() }).unwrap();
+        app.follow().unwrap();
+        // Without VISE only native mods load there.
+        let b = new.with_file_name("mods").join("B.asi");
+        fs::create_dir_all(b.parent().unwrap()).unwrap();
+        fs::write(&b, "b").unwrap();
+        app.hunt_now("start").unwrap();
+        assert!(a.exists() && !b.exists(), "the old one is put back, the new one runs");
+        app.hunt_now("stop").unwrap();
+        assert!(b.exists());
     }
 
     #[test]
