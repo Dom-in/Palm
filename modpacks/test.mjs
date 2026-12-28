@@ -67,6 +67,13 @@ try {
   assert.deepEqual(race.map((r) => r[0]).sort(), [200, 409]);
   assert.equal((await call(`packs/${id}`))[1].version, 3);
 
+  // The order is the creator's, and moving a mod is a change of its own.
+  const lined = async (base, ns) => (await call(`packs/${id}`, "PUT", { base, pack: pack({ mods: ns.map((n) => m(n)) }) }, ANN))[1];
+  await lined(3, [1, 2, 3]);
+  const moved = await lined(4, [3, 1, 2]);
+  assert.deepEqual([moved.mods.map((x) => x.name), moved.history[0].changes.info], [["Mod 3", "Mod 1", "Mod 2"], ["order"]]);
+  assert.deepEqual((await lined(5, [3, 4, 2])).history[0].changes.info, [], "added and removed ones do not move the rest");
+
   // Finding: a runner's list has the universal ones, and never one for another runner.
   const names = async (q) => (await call(`packs?${q}`))[1].packs.map((p) => p.name).sort();
   assert.deepEqual(await names("runner=LMB"), ["Any runner", "Vice Nights"]);

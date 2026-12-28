@@ -273,13 +273,21 @@ export function PackEditor({ id, onBack, onDone }: { /** Null: a new one. */ id:
               </div>
             </div>
             {!w.mods.length && <Empty title={t("No mods yet")} text={t("Add mods from Discover, or the ones you have installed.")} />}
-            <ul className="pack-mods">
-              {w.mods.map((m) => {
+            {w.mods.length > 1 && <p className="soft">{t("Palm installs them from top to bottom, VISE and ViceHook first. Put a mod above the ones that need it. If two bring the same file, the upper one is installed and Palm refuses the lower one.")}</p>}
+            <ol className="pack-mods">
+              {w.mods.map((m, i) => {
                 const listed = s.catalogue?.mods.find((x) => x.uid === m.uid);
                 const mine = s.installed.find((i) => i.record.info.uid === m.uid)?.record.version;
                 const versions = [...new Set([m.version, mine, listed?.version].filter((v): v is string => !!v))];
                 return (
                   <li key={m.uid}>
+                    <select className="pack-at num" value={i} disabled={w.mods.length < 2} aria-label={t("Place of {name} in the install order", { name: m.name })} title={t("Place of {name} in the install order", { name: m.name })} onChange={(e) => set({ mods: w.mods.filter((x) => x !== m).toSpliced(Number(e.target.value), 0, m) })}>
+                      {w.mods.map((x, n) => (
+                        <option key={x.uid} value={n}>
+                          {n + 1}
+                        </option>
+                      ))}
+                    </select>
                     {listed && <Art mod={listed} size="row" />}
                     <div>
                       <b>{listed?.name ?? m.name}</b>
@@ -302,7 +310,7 @@ export function PackEditor({ id, onBack, onDone }: { /** Null: a new one. */ id:
                   </li>
                 );
               })}
-            </ul>
+            </ol>
           </>
         )}
         {step === 3 && (

@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     fsx, keys,
     library::{self, Record, State},
+    pe,
     plan::{Plan, Root, cmp_version},
     policy,
     runner::{FoundMod, Runner, Slot, same_path},
@@ -456,7 +457,7 @@ pub fn full(c: &Candidate, env: &Env) -> Report {
     files_overlap(c, r, env, &mut out);
     kept(c, r, env, &mut out);
     libraries(plan, &mut out);
-    frameworks(c, r, &mut out);
+    frameworks(c, r, env, &mut out);
     builds(plan, env, &mut out);
     declared(plan, c.info, env, &mut out);
     runner_finding(c.info, Some(r), &mut out);
@@ -645,7 +646,44 @@ fn libraries(plan: &Plan, out: &mut Report) {
     }
 }
 
-fn frameworks(c: &Candidate, r: &Runner, out: &mut Report) {
+/// ScriptHook VI itself, beside the runner's other native mods.
+fn has_shvi(r: &Runner) -> bool {
+    r.native_dirs.iter().chain([&r.native_dir]).any(|d| d.join(SHVI).is_file())
+}
+
+const SHVI: &str = "shvi_core.dll";
+
+/// Whether only ScriptHook VI starts this library. VISE has a stand-in for it, which reads VISE's own plugins folder and no other.
+fn wants_shvi(p: &pe::PeInfo, slot: Option<Slot>) -> bool {
+    p.imports.iter().any(|i| i.starts_with("scripthook")) || (p.exports("shvi_plugin_load") && !p.exports("vise_plugin_init") && slot != Some(Slot::Plugin))
+}
+
+/// Suspect brings VISE but not ScriptHook VI, so a mod for that installs fine and then does nothing.
+fn shvi_on_suspect(c: &Candidate, r: &Runner, env: &Env, out: &mut Report) {
+    let name = |f: &str| f.rsplit('/').next().unwrap_or_default().to_ascii_lowercase();
+    let mut files: Vec<String> = c
+        .plan
+        .files
+        .iter()
+        .filter(|f| [".asi", ".dll"].iter().any(|e| name(&f.rel).ends_with(e)))
+        .filter(|f| pe::inspect(&c.stage.join(&f.src)).is_some_and(|p| wants_shvi(&p, f.slot)))
+        .map(|f| f.rel.clone())
+        .collect();
+    if files.is_empty() && !c.plan.needs.scripthook {
+        return;
+    }
+    if has_shvi(r) || c.plan.files.iter().any(|f| name(&f.rel) == SHVI) {
+        out.add(Level::Unknown, Basis::Checked, "Uses ScriptHook VI", "ScriptHook VI is there. Nobody has confirmed that it works on Suspect.");
+        return;
+    }
+    // An update changes nothing about it, and the user was asked the first time.
+    let update = env.records.iter().any(|x| x.info.uid == c.info.uid && same_path(&x.runner_dir, &r.dir));
+    let f = out.add(if update { Level::Unknown } else { Level::Warn }, Basis::Checked, "Needs ScriptHook VI", "Suspect does not bring ScriptHook VI, and it is not in your mods folder. VISE has a stand-in for it, but that does not cover every mod.");
+    f.files.append(&mut files);
+    f.risk("The mod will probably do nothing.").advice("Look for a VISE or ViceHook version of this mod.");
+}
+
+fn frameworks(c: &Candidate, r: &Runner, env: &Env, out: &mut Report) {
     let n = &c.plan.needs;
     let own = c.plan.framework.as_deref();
     if own == Some("vise") {
@@ -724,7 +762,9 @@ fn frameworks(c: &Candidate, r: &Runner, out: &mut Report) {
         let f = out.add(Level::Pass, Basis::Checked, "Runs side by side with VISE", "This download brings ViceHook. VISE notices it and leaves its own ViceHook bridge out.");
         f.files = brings;
     }
-    if n.scripthook {
+    if r.name == crate::runner::SUSPECT {
+        shvi_on_suspect(c, r, env, out);
+    } else if n.scripthook {
         if r.vise.is_some() {
             out.add(Level::Unknown, Basis::None, "Uses ScriptHook VI", "VISE includes a ScriptHook VI compatibility layer. Palm cannot tell whether it covers this mod.");
         } else {
@@ -846,7 +886,7 @@ pub fn health(rec: &Record, env: &Env) -> Report {
     let has = |n: &str| match n {
         "vise" => vise.is_some_and(|v| v.enabled),
         "vicehook" => r.vicehook_native || vise.is_some_and(|v| v.has_vicehook),
-        _ => vise.is_some(),
+        _ => vise.is_some() || has_shvi(r),
     };
     for (id, name) in [("vise", "VISE"), ("vicehook", "ViceHook"), ("scripthook-vi", "ScriptHook VI")] {
         if rec.needs.iter().any(|n| n == id) && !has(id) {
@@ -1019,6 +1059,43 @@ mod tests {
     }
     fn works(yes: u32, n: u32, dev: bool) -> ModInfo {
         ModInfo { works: vec![Works { build: "vodka".into(), name: "vodka".into(), yes, n, dev }], ..Default::default() }
+    }
+
+    #[test]
+    fn a_mod_for_scripthook_vi_is_questioned_on_suspect() {
+        let lib = |imports: &[&str], exports: &[&str]| pe::PeInfo { x64: true, imports: imports.iter().map(|s| s.to_string()).collect(), exports: exports.iter().map(|s| s.to_string()).collect() };
+        // Bloodline-VI lies in mods/shvi/plugins and links to nothing of ScriptHook VI.
+        assert!(wants_shvi(&lib(&[], &["shvi_plugin_load"]), None));
+        assert!(wants_shvi(&lib(&["scripthookvi.dll"], &[]), Some(Slot::Plugin)));
+        assert!(!wants_shvi(&lib(&[], &["shvi_plugin_load"]), Some(Slot::Plugin)), "VISE's stand-in starts it there");
+        assert!(!wants_shvi(&lib(&[], &["shvi_plugin_load", "vise_plugin_init"]), Some(Slot::Native)));
+        assert!(!wants_shvi(&lib(&["kernel32.dll"], &["vise_plugin_init"]), None));
+
+        let (t, exe) = fixture();
+        let mut r = runner::inspect(&exe, None, None).unwrap();
+        r.name = runner::SUSPECT.into();
+        let stage = t.path().join("s");
+        fs::create_dir_all(&stage).unwrap();
+        fs::write(stage.join("A.asi"), "MZ").unwrap();
+        let mut plan = plan::build(&stage, &r, None, Place::Auto, None).unwrap();
+        let targets = library::targets(&r, &plan, None).unwrap();
+        let info = ModInfo { uid: "t:a".into(), ..Default::default() };
+        let look = |r: &Runner, plan: &Plan, records: &[Record]| {
+            full(&Candidate { info: &info, plan, stage: &stage, targets: &targets, integrity: Integrity::Verified }, &Env::new(Some(r), None, records, &[]))
+        };
+        assert!(!look(&r, &plan, &[]).findings.iter().any(|f| f.title.contains("ScriptHook")));
+        plan.needs.scripthook = true;
+        assert!(has(&look(&r, &plan, &[]), Level::Warn, "Needs ScriptHook VI"));
+        let there: Record = serde_json::from_value(serde_json::json!({
+            "id": "a", "change": "a", "info": info, "version": null, "asset": "", "runnerDir": r.dir, "installedAt": "", "updatedAt": "", "files": [], "dirs": [],
+            "framework": null, "manifestId": null, "needs": [], "builds": null, "seenBuild": null, "adopted": false, "report": null
+        }))
+        .unwrap();
+        assert!(has(&look(&r, &plan, &[there]), Level::Unknown, "Needs ScriptHook VI"), "an update does not ask again");
+        fs::write(r.native_dir.join(SHVI), "MZ").unwrap();
+        assert!(has(&look(&r, &plan, &[]), Level::Unknown, "Uses ScriptHook VI"));
+        r.name = "Vodka".into();
+        assert!(has(&look(&r, &plan, &[]), Level::Unknown, "Uses ScriptHook VI"), "other runners as before");
     }
 
     #[test]

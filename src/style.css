@@ -5685,6 +5685,9 @@ main > .tools + .week {
 .pack-mods {
   display: grid;
   gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 .pack-mods li {
   display: flex;
@@ -5747,6 +5750,12 @@ main > .tools + .week {
 }
 .pack-act.bad {
   color: var(--yellow);
+}
+.pack-at {
+  flex: none;
+  min-width: 26px;
+  color: var(--soft);
+  text-align: center;
 }
 .pack-pickable {
   max-height: 46vh;

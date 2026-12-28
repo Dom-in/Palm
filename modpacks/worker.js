@@ -126,6 +126,8 @@ function difference(was, old, now, mods) {
     return o && o.version !== m.version ? [{ name: m.name, from: o.version, to: m.version }] : [];
   });
   const info = ["name", "about", "intensity"].filter((k) => was[k] !== now[k]);
+  const both = (list, other) => list.filter((m) => other.some((o) => o.uid === m.uid)).map((m) => m.uid).join(" ");
+  if (both(old, mods) !== both(mods, old)) info.push("order");
   if (was.kind !== now.kind || was.runner !== now.runner || was.link !== now.link) info.push("runner");
   return { added, removed, changed, info };
 }

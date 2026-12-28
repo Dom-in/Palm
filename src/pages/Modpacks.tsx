@@ -646,7 +646,7 @@ function Fits({ o, sure, setSure }: { o: PackOpen; sure: boolean; setSure: (v: b
   );
 }
 
-const INFO: Record<string, string> = { name: en("Name"), about: en("Description"), runner: en("Runner"), intensity: en("Usage intensity") };
+const INFO: Record<string, string> = { name: en("Name"), about: en("Description"), runner: en("Runner"), intensity: en("Usage intensity"), order: en("Install order") };
 
 function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
   const s = useStore();
@@ -880,8 +880,9 @@ function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
 
       <section>
         <h2>{t("Included mods")}</h2>
-        <ul className="pack-mods">
-          {pack.mods.map((m) => {
+        {pack.mods.length > 1 && <p className="soft">{t("Palm installs them from top to bottom, VISE and ViceHook first.")}</p>}
+        <ol className="pack-mods">
+          {pack.mods.map((m, i) => {
             const listed = s.catalogue?.mods.find((x) => x.uid === m.uid);
             const x = act.get(m.uid);
             const scan = scans[m.uid];
@@ -891,6 +892,7 @@ function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
             const label = state && !(run!.over && state === "ok") ? t(STATE[state]) : gone ? t("This version is no longer offered") : pickOf(m.uid) === "skip" && coming.includes(m) ? t("Left out") : t(DOES[x?.act ?? "gone"]!, { version: x?.have ?? "" });
             return (
               <li key={m.uid} className={state ?? ""}>
+                <span className="pack-at num">{i + 1}</span>
                 {listed ? <Art mod={listed} size="row" /> : <div className="art none"><span className="cover"><Boxes strokeWidth={1.2} /></span></div>}
                 <div>
                   <b>{listed ? <button type="button" onClick={() => s.openMod(m.uid)}>{listed.name}</button> : m.name}</b>
@@ -911,7 +913,7 @@ function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
               </li>
             );
           })}
-        </ul>
+        </ol>
         {o.steps.some((x) => x.act === "gone") && <p className="soft">{t("Mods that are not on your list come from a source that is off, or were taken down. Turn sources on in Settings, Mod sources.")}</p>}
         {o.leaving.length > 0 && (
           <div className="panel">
