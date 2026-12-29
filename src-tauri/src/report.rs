@@ -448,15 +448,22 @@ fn crash_report(s: &App) -> Result<Option<Made>> {
     let mut set = s.settings_now();
     set.crash_from = at;
     s.save_settings(set)?;
-    let error = text.lines().find(|l| l.contains("unhandled exception")).unwrap_or_default().trim().to_owned();
+    let error = crash_error(&text);
     // The same crash has the same key, so the inbox keeps it once.
     let key = hex::encode(&Sha256::digest(&text)[..16]);
     let mut m = make(s, Draft { key, title: "The game crashed".into(), category: AUTO.into(), frequency: "once".into(), error, ..Default::default() }, &[]);
     // Its place in the game's code tells one crash from another, and `fingerprint` leaves numbers out.
-    if !m.draft.error.is_empty() {
+    if m.draft.error.contains("unhandled exception") {
         m.fingerprint = hex::encode(&Sha256::digest(&m.draft.error)[..8]);
     }
     Ok(Some(tidy(m)))
+}
+
+/// The line that says what crashed. After a failure of the graphics card, details of that one moment follow it, which are left out.
+fn crash_error(text: &str) -> String {
+    let line = |what: &str| text.lines().find(|l| l.contains(what));
+    let card = || line("host GPU failure").map(|l| l.split([';', '(']).next().unwrap_or(l));
+    line("unhandled exception").or_else(card).unwrap_or_default().trim().to_owned()
 }
 
 pub async fn send_crash(s: &App) {
@@ -717,6 +724,16 @@ mod tests {
         crash(now - 10, "0x20");
         let other = crash_report(&s).unwrap().unwrap();
         assert!(same.fingerprint == first.fingerprint && same.draft.key != first.draft.key && other.fingerprint != first.fingerprint);
+
+        let card = |at: u64, what: &str| {
+            fs::write(title.join("crashes.log"), format!("unix time {at}, process 8\nlarp: host GPU failure: {what}\n")).unwrap();
+            crash_report(&s).unwrap().unwrap()
+        };
+        let a = card(now - 8, "device removed after 12 lists ([1, 2]); list 14 stopped at command 87 of 483");
+        let b = card(now - 6, "device removed after 9 lists ([3, 4]); no page fault recorded");
+        let c = card(now - 4, "the fence could not be signalled (suspended)");
+        assert_eq!(a.draft.error, "larp: host GPU failure: device removed after 12 lists");
+        assert!(a.fingerprint == b.fingerprint && a.fingerprint != c.fingerprint);
 
         deliver(&s, &answer("201 Created", r#"{"id":"P-22222222"}"#), &first).await.unwrap();
         assert!(sent(&s.data).is_empty() && waiting(&s.data).is_empty(), "not among the reports someone wrote");

@@ -19,7 +19,8 @@ export function GoneNote() {
         <b>{tn(gone.length, "1 mod has missing files: {names}.", "{n} mods have missing files: {names}.", { names: names(gone) })}</b>{" "}
         {t("This happens when an update of the runner replaces its folders, or when Windows Security removes a file.")}{" "}
         {back.length > 0 && t("Palm can put back the version you had. Settings files that are still there stay as they are.")}{" "}
-        {rest.length > 0 && t("Install these again yourself: {names}.", { names: names(rest) })}
+        {rest.length > 0 && t("Install these again yourself: {names}.", { names: names(rest) })}{" "}
+        {back.length > 0 && s.boot.runner?.running && <b>{t("Close the game first.")}</b>}
       </p>
       {back.length > 0 && (
         <Button kind="fix" icon={<Wrench size={15} />} disabled={s.boot.runner?.running || back.some((m) => s.jobs[m.record.info.uid])} onClick={() => s.putBack(back)}>

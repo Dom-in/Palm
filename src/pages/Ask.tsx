@@ -466,6 +466,8 @@ function Problem({ ask, first }: { ask: Ask; first: Review }) {
   // A second menu is the whole question: nothing to unfold first.
   const [more, setMore] = useState(onlyMenus(first));
   const [place, setPlace] = useState<Place>("auto");
+  const [checking, setChecking] = useState(false);
+  const stopped = useRef(false);
   const { verdict, findings } = r.report;
   const serious = findings.filter((f) => f.level === "block" || f.level === "warn");
   const overlap = serious.filter((f) => OVERLAP.includes(f.title));
@@ -498,24 +500,43 @@ function Problem({ ask, first }: { ask: Ask; first: Review }) {
     // A menu that VISE or ViceHook brings is switched off by its own file.
     ...second.flatMap((f) => f.files).map((p) => ({ id: p, name: p.replace(/^.*[\\/]/, "").replace(/\.asi$/i, ""), off: () => api.toggleFile(p, false) as Promise<unknown> })),
   ];
+  /** One at a time, because a check left waiting fails once the mod is installed. After a stop its result no longer matters. */
+  const check = async (f: () => Promise<unknown>, done?: string) => {
+    setChecking(true);
+    await s.attempt(f, done);
+    setChecking(false);
+  };
+  const again = (variant: string | null, p: Place, game: boolean | null) =>
+    api.choose(r.token, variant, p, game).catch((e) => {
+      if (stopped.current) return null;
+      throw e;
+    });
   const turnOff = (x: (typeof rivals)[number]) =>
-    void s.attempt(async () => {
+    void check(async () => {
       await x.off();
       await s.reload();
-      const next = await api.choose(r.token, r.plan.variant, place, r.plan.replaceGame);
+      const next = await again(r.plan.variant, place, r.plan.replaceGame);
+      if (!next) return;
       // With nothing else to decide, the install goes on.
       if (next.report.verdict === "green") ask.answer({ token: next.token });
       else setR(next);
     }, t("{name} is off", { name: x.name }));
-  const stop = () => ask.answer(null);
+  const stop = () => {
+    stopped.current = true;
+    ask.answer(null);
+  };
   const go = () => ask.answer({ token: r.token });
   const choose = (variant: string | null, p: Place) => {
     setPlace(p);
-    void s.attempt(async () => setR(await api.choose(r.token, variant, p, r.plan.replaceGame)));
+    void check(async () => {
+      const next = await again(variant, p, r.plan.replaceGame);
+      if (next) setR(next);
+    });
   };
   const answerGame = (yes: boolean) =>
-    void s.attempt(async () => {
-      const next = await api.choose(r.token, r.plan.variant, place, yes);
+    void check(async () => {
+      const next = await again(r.plan.variant, place, yes);
+      if (!next) return;
       const left = next.report.findings.filter((f) => (f.level === "block" || f.level === "warn") && f.title !== GAME);
       if (left.length) setR(next);
       else ask.answer({ token: next.token });
@@ -546,37 +567,37 @@ function Problem({ ask, first }: { ask: Ask; first: Review }) {
             </Button>
           )}
           {(vise || hook) && serious.every((f) => f.level !== "block" || ["mods", "vise", "vicehook"].includes(f.fix ?? "")) && (
-            <Button kind="danger" onClick={go}>
+            <Button kind="danger" disabled={checking} onClick={go}>
               {t("Install without it")}
             </Button>
           )}
           {!vise && !hook && !needs && !game && !pick &&
             rivals.map((x) => (
-              <Button key={x.id} kind="main" disabled={s.boot.runner?.running} onClick={() => turnOff(x)}>
+              <Button key={x.id} kind="main" disabled={checking || s.boot.runner?.running} onClick={() => turnOff(x)}>
                 {t("Turn off {name} and install", { name: x.name })}
               </Button>
             ))}
           {vise ? (
-            <Button kind="main" onClick={() => ask.answer("vise")}>
+            <Button kind="main" disabled={checking} onClick={() => ask.answer("vise")}>
               {t("Install VISE too")}
             </Button>
           ) : hook ? (
-            <Button kind="main" onClick={() => ask.answer({ dep: VICEHOOK, name: "ViceHook" })}>
+            <Button kind="main" disabled={checking} onClick={() => ask.answer({ dep: VICEHOOK, name: "ViceHook" })}>
               {t("Install ViceHook too")}
             </Button>
           ) : needs ? (
-            <Button kind={depIds.length ? "danger" : "main"} onClick={go}>
+            <Button kind={depIds.length ? "danger" : "main"} disabled={checking} onClick={go}>
               {depIds.length ? t("Install without them") : t("Install")}
             </Button>
           ) : game ? (
             <>
-              {r.plan.files.length > 0 && <Button onClick={() => answerGame(false)}>{t("Install without them")}</Button>}
-              <Button kind="main" onClick={() => answerGame(true)}>
+              {r.plan.files.length > 0 && <Button disabled={checking} onClick={() => answerGame(false)}>{t("Install without them")}</Button>}
+              <Button kind="main" disabled={checking} onClick={() => answerGame(true)}>
                 {t("Back up and replace")}
               </Button>
             </>
           ) : verdict === "green" ? (
-            <Button kind="main" onClick={go}>
+            <Button kind="main" disabled={checking} onClick={go}>
               {t("Install")}
             </Button>
           ) : !more && !pick ? (
@@ -584,17 +605,22 @@ function Problem({ ask, first }: { ask: Ask; first: Review }) {
               {t("See details")}
             </Button>
           ) : verdict === "yellow" ? (
-            <Button kind={onlyMenus(r) ? "plain" : "danger"} onClick={go}>
+            <Button kind={onlyMenus(r) ? "plain" : "danger"} disabled={checking} onClick={go}>
               {onlyMenus(r) ? t("Keep both menus") : t("Install anyway")}
             </Button>
           ) : null}
         </>
       }
     >
+      {checking && (
+        <p className="waiting" role="status">
+          <Loader2 size={17} className="spin" /> {t("Checking")}
+        </p>
+      )}
       {pick || r.plan.variants.length > 0 ? (
         <label className="field">
           {t("{name} comes in several versions. Pick the one for your setup.", { name: ask.name })}
-          <select value={r.plan.variant ?? "?"} onChange={(e) => choose(e.target.value, place)}>
+          <select disabled={checking} value={r.plan.variant ?? "?"} onChange={(e) => choose(e.target.value, place)}>
             <option value="?" disabled>
               {t("Choose one")}
             </option>
@@ -712,7 +738,7 @@ function Problem({ ask, first }: { ask: Ask; first: Review }) {
           {bare && verdict !== "red" && s.boot.runner?.vise && (
             <label className="field">
               {t("Load with")}
-              <select value={place} onChange={(e) => choose(r.plan.variant, e.target.value as Place)}>
+              <select disabled={checking} value={place} onChange={(e) => choose(r.plan.variant, e.target.value as Place)}>
                 <option value="auto">{t("Let Palm decide")}</option>
                 <option value="native">{t("The runner (mods folder)")}</option>
                 <option value="plugin">{t("VISE (plugins folder)")}</option>
