@@ -153,9 +153,15 @@ pub fn vodka(log: &Path) -> Option<Session> {
     // Vodka Continued leaves the user's name out of its log.
     let me = std::env::var_os("USERPROFILE").and_then(|h| Path::new(&h).file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
     let exe = PathBuf::from(lines.next()?.trim().replace("<user>", &me));
-    let at = |l: &str| Some(chrono::DateTime::parse_from_rfc3339(l.strip_prefix("[stderr] ")?.split(' ').next()?).ok()?.timestamp() as u64);
+    // Tequila's launcher also notes the start, last in its line, and the end. Its Native engine may write no times itself.
+    let at = |l: &str| {
+        let ended = l.strip_prefix("[stderr] ").or_else(|| l.strip_prefix("[launcher] Ended ")).and_then(|l| l.split(' ').next());
+        let time = ended.or_else(|| l.strip_prefix("[launcher] Launcher ")?.rsplit(' ').next())?;
+        Some(chrono::DateTime::parse_from_rfc3339(time).ok()?.timestamp() as u64)
+    };
     let start = lines.clone().find_map(at)?;
-    let end = lines.rev().find_map(at)?;
+    // What follows its end is another run, such as preparing shaders, when the user stopped the game.
+    let end = lines.clone().find(|l| l.starts_with("[launcher] Ended ")).and_then(at).or_else(|| lines.rev().find_map(at))?;
     Some(Session { name: name(&exe), exe, start, end, live: false, whole: true })
 }
 
@@ -181,6 +187,16 @@ mod tests {
         // Nothing new, nothing changes; the next start replaces the record.
         assert_eq!(step(Some(c.clone()), None, 9_000, true), Some(c.clone()));
         assert_eq!(step(Some(c), Some(("C:/a/vodka.exe".into(), 8_000)), 9_000, true).unwrap().start, 8_000);
+    }
+
+    #[test]
+    fn reads_when_tequila_was_last_played() {
+        let t = tempfile::tempdir().unwrap();
+        let log = t.path().join("launcher.log");
+        let text = "[launcher] Play \u{2022} C:\\T\\tequila.exe\n[launcher] Launcher 0.8.2 (dc92-2026) 2026-12-29T01:00:00Z\n[stderr] mods: none\n[launcher] Ended 2026-12-29T01:20:00Z with 0x00000000\n[launcher] Game stopped\n[launcher] Prepare Shaders \u{2022} C:\\T\\tequila.exe\n[launcher] Launcher 0.8.2 (dc92-2026) 2026-12-29T05:00:00Z\n";
+        fs::write(&log, text).unwrap();
+        let s = vodka(&log).unwrap();
+        assert_eq!((s.end - s.start, s.name.as_str()), (1_200, runner::TEQUILA));
     }
 
     #[test]

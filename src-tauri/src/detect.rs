@@ -57,10 +57,10 @@ impl Found {
                     self.game(game, "LMB's launcher");
                 }
             }
-            if r.name == runner::CONTINUED
+            if runner::own_launcher(&r.name).is_some()
                 && let Some(game) = runner::config_for(&exe, Path::new("")).and_then(|c| c.game)
             {
-                self.game(game, "Vodka Continued's launcher");
+                self.game(game, &format!("{}'s launcher", r.name));
             }
             if r.name == runner::SUSPECT {
                 if self.runners.iter().any(|c| runner::is_suspect_launcher(&c.path)) {
@@ -125,6 +125,10 @@ pub fn run(local: &Path, roaming: &Path, roots: &[PathBuf]) -> Found {
         let by = if l.runner.as_deref().and_then(runner::kind) == Some(runner::CONTINUED) { "Vodka Continued's launcher" } else { "Vodka's launcher" };
         l.runner.into_iter().for_each(|p| found.runner(p, by));
         l.game.into_iter().for_each(|p| found.game(p, by));
+    }
+    if let Some(l) = runner::tequila_config(roaming) {
+        l.runner.into_iter().for_each(|p| found.runner(p, "Tequila's launcher"));
+        l.game.into_iter().for_each(|p| found.game(p, "Tequila's launcher"));
     }
     let al = local.join("AmericasLauncher");
     let cfg: Value = fsx::read_json(&al.join("config.json")).unwrap_or_default();
@@ -232,6 +236,17 @@ mod tests {
         want.sort();
         assert_eq!(found, want, "its second renderer is not listed");
         assert_eq!((f.games.len(), f.games[0].found_by.as_str()), (1, "Vodka Continued's launcher"));
+    }
+
+    #[test]
+    fn finds_tequila_once_and_by_its_launcher() {
+        let (t, exe) = runner::tests::tequila_fixture();
+        let (none, roaming) = (t.path().join("local"), t.path().join("roaming"));
+        let found = |roots: &[PathBuf]| run(&none, &roaming, roots).runners.into_iter().map(|r| r.path).collect::<Vec<_>>();
+        assert_eq!(found(&[exe.parent().unwrap().into()]), std::slice::from_ref(&exe), "neither its tools nor its Native engine are listed");
+        fs::create_dir_all(roaming.join("app.tequila.launcher")).unwrap();
+        fs::write(roaming.join("app.tequila.launcher/launcher-config.json"), serde_json::json!({ "paths": { "larpExe": exe } }).to_string()).unwrap();
+        assert_eq!(found(&[]), [exe]);
     }
 
     #[test]

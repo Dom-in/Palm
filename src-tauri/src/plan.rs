@@ -336,7 +336,7 @@ fn same_archive(f: &str, own: &[String]) -> Option<String> {
 }
 
 /// One alternative: use it. Several: take the user's choice, else the one naming the runner:
-/// LMB, Suspect or Vodka Continued when that is the runner, otherwise Vodka, which the others are built on.
+/// LMB, Suspect, Vodka Continued or Tequila when that is the runner, otherwise Vodka, which the others are built on.
 fn choose(options: Vec<String>, r: Option<&Runner>, wanted: Option<&str>, plan: &mut Plan) -> Option<String> {
     if options.len() == 1 {
         return options.into_iter().next();

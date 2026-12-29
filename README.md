@@ -16,7 +16,7 @@
   <a href="https://github.com/signup098ezxs/Palm/stargazers"><img src="https://img.shields.io/github/stars/signup098ezxs/Palm?style=for-the-badge&color=ffd23f&labelColor=1d0f2c" alt="Stars"></a>
   <a href="https://github.com/signup098ezxs/Palm/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/signup098ezxs/Palm/release.yml?branch=main&style=for-the-badge&label=build&labelColor=1d0f2c" alt="Build status"></a>
   <br>
-  <img src="https://img.shields.io/badge/runs%20with-Shadder%20%7C%20LMB%20%7C%20Suspect%20%7C%20Vodka%20Continued-ab84ff?style=for-the-badge&labelColor=1d0f2c" alt="Runs with Shadder, LMB, Suspect and Vodka Continued">
+  <img src="https://img.shields.io/badge/runs%20with-Shadder%20%7C%20LMB%20%7C%20Suspect%20%7C%20Vodka%20Continued%20%7C%20Tequila-ab84ff?style=for-the-badge&labelColor=1d0f2c" alt="Runs with Shadder, LMB, Suspect, Vodka Continued and Tequila">
 </p>
 
 <p align="center"><b>
@@ -33,12 +33,12 @@
   <img src="docs/readme/showcase.webp" alt="Three Palm windows: Discover with GTA VI mods to install, Your mods and the Help Center" width="100%">
 </p>
 
-**The best mod manager for GTA VI right now**, with the most thorough compatibility checker, fast one-click updates, and full support for **Shadder**, **larp-more-better (LMB)**, **Suspect** and **Vodka Continued**.
+**The best mod manager for GTA VI right now**, with the most thorough compatibility checker, fast one-click updates, and full support for **Shadder**, **larp-more-better (LMB)**, **Suspect**, **Vodka Continued** and **Tequila**.
 
 > **Palm supports [Vodka Continued](https://git.gtahub.st/ClemEsBot1/vodka-continued)**, which carries on from the original Vodka. The original has been discontinued, and Palm no longer officially maintains its support for it. Its saves, backups and mods stay in Palm, and a copy you still have works as a custom runner: under **Runners**, press **Set up** beside **Custom folder** and choose the folder that holds `vodka.exe`.
 
 <p align="center">
-  <img src="docs/readme/features.svg" alt="One-click installs. Checked first: conflicts, missing loaders and shared keys. Fast updates that keep your settings. Four runners: Shadder, LMB, Suspect and Vodka Continued. Backup and undo. Keys and mod sets." width="100%">
+  <img src="docs/readme/features.svg" alt="One-click installs. Checked first: conflicts, missing loaders and shared keys. Fast updates that keep your settings. Five runners: Shadder, LMB, Suspect, Vodka Continued and Tequila. Backup and undo. Keys and mod sets." width="100%">
 </p>
 
 <details>
@@ -47,7 +47,7 @@
 
 - **Best compatibility checker:** before anything is installed, Palm checks the mod against your setup: files another mod already uses, the same mod loading twice, missing VISE or ViceHook, the game and loader versions the author names, shared hotkeys, mods that rival each other, and old helper programs left behind. Every point says how Palm knows it, and "nothing found" never turns into "works" without tester reports.
 - **Fast updating:** Palm checks your mods for updates when it starts. One click updates one mod or all of them, keeps your edited settings and on/off state, and can be undone. Palm updates itself too, and shows what changed.
-- **Shadder, LMB, Suspect and Vodka Continued:** set up all of them, switch with one click, and see which one Palm is managing at the top. Each runner keeps its own mods, and "Copy mods to" another runner takes your whole setup across with a preview, backups and undo.
+- **Shadder, LMB, Suspect, Vodka Continued and Tequila:** set up all of them, switch with one click, and see which one Palm is managing at the top. Each runner keeps its own mods, and "Copy mods to" another runner takes your whole setup across with a preview, backups and undo.
 - **Safe by design:** every change is backed up and journaled, so a crash or power cut never leaves a half-installed mod. Microsoft Defender checks every download first.
 
 </details>
@@ -68,7 +68,7 @@
 <summary><b>Which folders Palm needs</b></summary>
 <br>
 
-- **Runner:** Shadder's `engine\shadder-v11-engine.exe`, `larp-launcher.exe` of [larp-more-better](https://github.com/larp-more-better/larp-more-better) (LMB), Suspect's launcher `Suspect-Launcher.exe` (its Classic and Native engines, and Victory Suspect up to 2.4), or `vodka-continued-launcher.exe` of [Vodka Continued](https://git.gtahub.st/ClemEsBot1/vodka-continued). Mods are installed beside the runner. You can set up several and switch between them at the bottom left; each has its own list of mods.
+- **Runner:** Shadder's `engine\shadder-v11-engine.exe`, `larp-launcher.exe` of [larp-more-better](https://github.com/larp-more-better/larp-more-better) (LMB), Suspect's launcher `Suspect-Launcher.exe` (its Classic and Native engines, and Victory Suspect up to 2.4), `vodka-continued-launcher.exe` of [Vodka Continued](https://git.gtahub.st/ClemEsBot1/vodka-continued), or `tequila-launcher.exe` of [Tequila](https://github.com/recompdev/tequila), whose Classic and Native engines use the same mods. Mods are installed beside the runner. You can set up several and switch between them at the bottom left; each has its own list of mods.
 - **Game folder:** tells Palm your game version. Palm changes it only when you agree to let a mod replace the game's own files.
 
 "Find my folders" on the first screen looks for both. You can also pick them yourself and change them in Settings.
@@ -112,7 +112,7 @@ Palm updates itself when it starts. Every update is checked against Palm's signi
 | Your mods (bottom left, `Ctrl I`) | VISE and ViceHook on top, with their menus and switches, then every mod as a tile or in a list, with the tabs All mods, Enabled, Disabled and Updates, a search, a type filter and sorting. A tile shows the installed version, a waiting update and possible problems, and links to the mod's page and settings. Click it for everything else. The list also shows mod sets and files put there by hand. Tools holds mod sets, loaders, files put there by hand, and sharing or copying your list |
 | Key bindings (under Search) | Which mod uses which key, keys two mods share, changing a key in place, and switching single keys or controller buttons off |
 | Downloads | Progress, pause, resume, cancel, retry, one by one or all at once |
-| Runners | Switch between the supported runners, Shadder, LMB, Suspect and Vodka Continued, set each one up, open its program, mods and saves folders, copy mods across. A **Custom folder** installs into any folder you choose; Palm only copies, backs up and removes files there, and cannot start the game, read saves or say whether mods work. A folder that holds Vodka is the exception: there all of that still works |
+| Runners | Switch between the supported runners, Shadder, LMB, Suspect, Vodka Continued and Tequila, set each one up, open its program, mods and saves folders, copy mods across. A **Custom folder** installs into any folder you choose; Palm only copies, backs up and removes files there, and cannot start the game, read saves or say whether mods work. A folder that holds Vodka is the exception: there all of that still works |
 | Settings | Folders, sources, launcher, colours, sounds, game save copies, backups and undo, and the log |
 | FAQ (under Play) | The Help Center: answers and step-by-step fixes by topic, with a search and buttons that open the page an answer talks about |
 
@@ -181,7 +181,7 @@ Palm updates itself when it starts. Every update is checked against Palm's signi
 
 Each point shows how Palm knows: checked on your PC, stated by the author, reported by testers, or no information. The versions of testers and authors may differ from yours.
 
-Every mod also shows a mark for each runner, Shadder, LMB, Suspect and Vodka Continued, each from its own evidence:
+Every mod also shows a mark for each runner, Shadder, LMB, Suspect, Vodka Continued and Tequila, each from its own evidence:
 
 - **Tick, supported:** at least three PortWatch testers with three in four successes, or the author says it works there.
 - **Cross, not supported:** testers or the author report that it does not work there.
@@ -243,7 +243,7 @@ How the inbox works and how to set one up is in [reports/README.md](reports/READ
 - A mod that replaces the game's own `.rpf` archives is installed only after you agree. Palm copies the originals first and puts them back on uninstall. It replaces only archives your game already has, and needs free space for the copies. If a game update changed an archive meanwhile, Palm leaves the newer file alone.
 - Many mods don't state a game or loader version. Palm says so instead of guessing.
 - Mods that come with a program (`.exe` file) are blocked. When you install one, Palm asks whether to allow just that mod, and the block stays on for all others. You can also turn the block off in Settings. Palm then installs, updates and removes such programs together with their mod. A mod that is only a program gets a folder of its own, `programs`, beside the runner. Palm never starts these programs, but a mod may start its own.
-- PortWatch has few test results for LMB and Vodka Continued and none for Shadder, so many mods show as unknown there. What authors write is read by simple rules: an unclear sentence counts as nothing said. Shadder's crash reports are not read yet.
+- PortWatch has few test results for LMB, Vodka Continued and Tequila and none for Shadder, so many mods show as unknown there. What authors write is read by simple rules: an unclear sentence counts as nothing said. Shadder's crash reports are not read yet.
 - Keys set in LMB's launcher are shown but can only be changed there.
 - Palm compares hotkeys only when mods name them in a settings file. Keys fixed inside a mod's code, and two mods changing the same thing while the game runs, cannot be seen beforehand.
 - After your game changes version, Palm marks mods last used with the old one until you update them or confirm they still work.

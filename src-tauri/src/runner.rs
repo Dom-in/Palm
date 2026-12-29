@@ -97,12 +97,17 @@ pub fn launcher_config(roaming: &Path) -> Option<LauncherConfig> {
 }
 
 /// The launcher settings that count for this runner. Vodka Continued's may lie beside its launcher, and else
-/// where the original's are.
+/// where the original's are. Tequila's lie beside its launcher too, or in a folder of its own.
 pub fn config_for(exe: &Path, roaming: &Path) -> Option<LauncherConfig> {
-    let own = exe.parent().filter(|_| kind(exe) == Some(CONTINUED)).and_then(|d| read_config(d.join("launcher-config.json")));
+    let own = exe.parent().filter(|_| kind(exe).and_then(own_launcher).is_some()).and_then(|d| read_config(d.join("launcher-config.json")));
     // No program named there: the launcher starts the one beside it.
     let own = own.map(|c| LauncherConfig { runner: c.runner.or_else(|| Some(exe.to_path_buf())), ..c });
-    own.filter(|c| c.runner.as_deref().is_some_and(|r| same_path(r, exe))).or_else(|| launcher_config(roaming))
+    own.filter(|c| c.runner.as_deref().is_some_and(|r| same_path(r, exe))).or_else(|| if kind(exe) == Some(TEQUILA) { tequila_config(roaming) } else { launcher_config(roaming) })
+}
+
+/// Tequila's launcher settings, unless it keeps them beside itself.
+pub fn tequila_config(roaming: &Path) -> Option<LauncherConfig> {
+    read_config(roaming.join("app.tequila.launcher").join("launcher-config.json"))
 }
 
 fn read_config(path: PathBuf) -> Option<LauncherConfig> {
@@ -121,9 +126,10 @@ fn read_config(path: PathBuf) -> Option<LauncherConfig> {
 pub fn is_runner_name(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     n.ends_with(".exe")
-        && (n.starts_with("vodka") || n.starts_with("larp") || is_shadder(&n) || is_suspect_name(&n))
-        // LMB's own tools are larp-baker.exe and larp-convert.exe.
-        && !["launcher", "setup", "update", "install", "crash", "baker", "convert"].iter().any(|w| n.contains(w))
+        && (n.starts_with("vodka") || n.starts_with("tequila") || n.starts_with("larp") || is_shadder(&n) || is_suspect_name(&n))
+        // LMB's own tools are larp-baker.exe and larp-convert.exe, Tequila's tequila-mods.exe and tequila-native.exe,
+        // which prepares its Native engine and starts it.
+        && !["launcher", "setup", "update", "install", "crash", "baker", "convert", "tequila-mods", "tequila-native"].iter().any(|w| n.contains(w))
 }
 
 /// The version a runner's own folder names.
@@ -137,11 +143,13 @@ pub fn version_of(exe: &Path) -> Option<String> {
     .or_else(|| version(dir))
 }
 
-/// "Vodka", "Vodka Continued", "Shadder", "LMB" or "Suspect" from the exe's own name and place, even when the file is gone.
+/// "Vodka", "Vodka Continued", "Tequila", "Shadder", "LMB" or "Suspect" from the exe's own name and place, even when the file is gone.
 pub fn kind(exe: &Path) -> Option<&'static str> {
     let n = exe.file_name()?.to_str()?.to_ascii_lowercase();
     if n.starts_with("vodka") {
         Some(if n.contains("continued") { CONTINUED } else { "Vodka" })
+    } else if n.starts_with("tequila") {
+        Some(TEQUILA)
     } else if is_shadder(&n) {
         Some("Shadder")
     } else if n.starts_with("larp") && is_runner_name(&n) && lmb_home(exe.parent()?).is_some() {
@@ -289,7 +297,9 @@ fn suspect_version(dir: &Path) -> Option<String> {
 pub fn picked(exe: PathBuf, local: &Path) -> Result<(PathBuf, Option<PathBuf>)> {
     if !is_suspect_launcher(&exe) {
         let known = known_as(exe.clone());
-        ensure!(known == exe || there(&known) || kind(&known) != Some(CONTINUED), "{CONTINUED_EXE} is not beside this launcher. Extract the whole Vodka Continued download into one folder, then choose the launcher again.");
+        if let Some((name, program, _)) = LIKE_VODKA.iter().find(|l| kind(&known) == Some(l.0)) {
+            ensure!(known == exe || there(&known), "{program} is not beside this launcher. Extract the whole {name} download into one folder, then choose the launcher again.");
+        }
         ensure!(known == exe || there(&known), NOT_SET_UP);
         return Ok((known, None));
     }
@@ -316,6 +326,23 @@ pub const LMB: &str = "LMB";
 pub const CONTINUED: &str = "Vodka Continued";
 const CONTINUED_EXE: &str = "vodka-continued.exe";
 pub const CONTINUED_LAUNCHER: &str = "vodka-continued-launcher.exe";
+/// Built on Vodka and VK, with Vodka's layout and launcher settings. Its second engine, Native, loads the same
+/// `mods` folder and the VISE beside `tequila.exe`, so one copy of each mod serves both.
+pub const TEQUILA: &str = "Tequila";
+/// Runners with a launcher like Vodka's beside them: name, program, launcher.
+const LIKE_VODKA: [(&str, &str, &str); 2] = [(CONTINUED, CONTINUED_EXE, CONTINUED_LAUNCHER), (TEQUILA, "tequila.exe", "tequila-launcher.exe")];
+
+/// The launcher beside this runner, if it is one that works like Vodka's.
+pub fn own_launcher(runner: &str) -> Option<&'static str> {
+    LIKE_VODKA.iter().find(|l| l.0 == runner).map(|l| l.2)
+}
+
+/// Tequila's launcher keeps its switches for mods in files: all off, its safe mode, or its Vanilla profile.
+fn tequila_off(dir: &Path, mods: &[PathBuf]) -> bool {
+    let library: Value = fsx::read_json(&dir.join("ModLibrary").join("state.json")).unwrap_or_default();
+    library["safe"] == true || library["active"] == "Vanilla" || mods.iter().any(|d| d.join("all-off.txt").is_file())
+}
+
 pub const LMB_LAUNCHER: &str = "larp-launcher.exe";
 
 /// The folder of LMB's launcher, settings and saves, for the folder of either engine. The older one is in
@@ -338,17 +365,23 @@ fn lmb_new(dir: &Path) -> Option<PathBuf> {
     Some(home.join("larp.exe")).filter(|e| e.is_file() && home.join(LMB_LAUNCHER).is_file())
 }
 
-/// Vodka Continued has a second, experimental renderer in a program of its own: `native\\vodka-native.exe`. It is the same runner.
+/// Vodka Continued has a second, experimental renderer in a program of its own: `native\\vodka-native.exe`. It is the
+/// same runner. So is Tequila's Native engine: `native\\tequila.exe`, and `tequila-native.exe` beside it.
 fn second_renderer(exe: &Path) -> Option<PathBuf> {
-    let native = exe.parent().filter(|_| exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case("vodka-native.exe")))?;
-    Some(native.parent()?.join(CONTINUED_EXE)).filter(|e| e.is_file())
+    let native = exe.parent().filter(|d| is_native_dir(d))?;
+    let main = match exe.file_name()?.to_string_lossy().to_ascii_lowercase().as_str() {
+        "vodka-native.exe" => CONTINUED_EXE,
+        "tequila.exe" | "tequila-native.exe" => "tequila.exe",
+        _ => return None,
+    };
+    Some(native.parent()?.join(main)).filter(|e| e.is_file())
 }
 
 /// The engine that runs when this one is chosen. For anything of LMB, also its launcher, that is the one the launcher starts.
 pub fn known_as(exe: PathBuf) -> PathBuf {
     let name = exe.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    if name == CONTINUED_LAUNCHER {
-        return exe.with_file_name(CONTINUED_EXE);
+    if let Some((_, program, _)) = LIKE_VODKA.iter().find(|l| l.2 == name) {
+        return exe.with_file_name(program);
     }
     if let Some(main) = second_renderer(&exe) {
         return main;
@@ -386,6 +419,7 @@ pub fn names_own(runner: &str, file: &str) -> bool {
     match runner {
         LMB => names_lmb(file),
         CONTINUED => file.to_ascii_lowercase().replace(|c: char| !c.is_ascii_alphanumeric(), "").contains("vodkacontinued"),
+        TEQUILA => file.to_ascii_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == "tequila"),
         SUSPECT => file.to_ascii_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).any(|w| ["suspect", "victorysuspect"].contains(&w)),
         _ => false,
     }
@@ -493,7 +527,7 @@ pub fn validate_exe(exe: &Path) -> Result<PathBuf> {
     ensure!(!name.eq_ignore_ascii_case(LMB_LAUNCHER), "That is LMB's launcher. Choose larp.exe in the bin folder beside it instead.");
     ensure!(
         is_runner_name(name),
-        "{name} is not a supported runner. Choose Shadder's engine program, larp-launcher.exe, vodka-continued.exe or Suspect's launcher."
+        "{name} is not a supported runner. Choose Shadder's engine program, larp-launcher.exe, vodka-continued.exe, tequila.exe or Suspect's launcher."
     );
     ensure!(there(exe) || !(kind(exe) == Some(LMB) && exe.parent().and_then(lmb_home).is_some_and(|h| h.join(LMB_LAUNCHER).is_file())), NOT_SET_UP);
     ensure!(there(exe), "{} does not exist or cannot be opened", exe.display());
@@ -534,7 +568,7 @@ fn version(dir: &Path) -> Option<String> {
     };
     let tag = format!(r"(?m)^tag={number}\s*$");
     // Vodka Continued writes "## 1.1.4 Beta 1 - ..." over a test version.
-    let logged = || read("CHANGELOG.md", r"(?m)^## (v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+| (?i:alpha|beta|rc) ?\d+)?)").map(|v| v.replacen(' ', "-", 1).replace(' ', ".").to_ascii_lowercase());
+    let logged = || read("CHANGELOG.md", r"(?m)^## v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+| (?i:alpha|beta|rc) ?\d+)?)").map(|v| v.replacen(' ', "-", 1).replace(' ', ".").to_ascii_lowercase());
     read(".al-release.txt", &tag).or_else(|| read(".launcher-source", &tag)).or_else(logged)
 }
 
@@ -764,8 +798,12 @@ pub fn inspect(exe: &Path, extra: Option<&Path>, launcher: Option<&LauncherConfi
         // Suspect's engines come and go with each update. The folder in its home stays.
         None => suspect.as_ref().map_or(default, |h| h.join("mods")),
     };
+    let tequila = kind(exe) == Some(TEQUILA);
+    if tequila && dir.join("native").join("vise_core.dll").is_file() {
+        warnings.push("Tequila's launcher has put a VISE of its own into the native folder. Its Native engine then uses that one and does not load the VISE mods Palm installs. Turn VISE off in Tequila's launcher and install it with Palm.".into());
+    }
     // Suspect's launcher takes every SUSPECT_ variable of Windows away before it starts the game, so none counts.
-    let native_disabled = if launcher.is_some_and(|l| l.native_disabled) {
+    let native_disabled = if launcher.is_some_and(|l| l.native_disabled) || tequila && tequila_off(&dir, &native_dirs) {
         Some(format!("Native mods are switched off in {}'s launcher.", kind(exe).unwrap_or("Vodka")))
     } else if let Some(why) = lmb.as_ref().and_then(|l| l.no_mods) {
         Some(why.to_string())
@@ -1433,6 +1471,63 @@ pub mod tests {
         fs::remove_file(&exe).unwrap();
         assert!(picked(launcher, t.path()).unwrap_err().to_string().contains("not beside this launcher"));
         assert!(names_own(CONTINUED, "Mod-Vodka_Continued-1.0.zip") && !names_own(CONTINUED, "Mod-vodka.zip"));
+    }
+
+    /// As version 0.8.2 lies on disk once its Native engine is set up.
+    pub fn tequila_fixture() -> (tempfile::TempDir, PathBuf) {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("Tequila");
+        fs::create_dir_all(dir.join("native")).unwrap();
+        for f in ["tequila.exe", "tequila-launcher.exe", "tequila-mods.exe", "native/tequila.exe", "native/tequila-native.exe"] {
+            fs::write(dir.join(f), "MZ").unwrap();
+        }
+        fs::write(dir.join("CHANGELOG.md"), "# Changelog — Tequila\n\n## v0.8.2 (2026-12-29) — Mod Manager V2\n\n## v0.8.1 (2026-12-28) — Stability\n").unwrap();
+        (t, dir.join("tequila.exe"))
+    }
+
+    #[test]
+    fn tequila_is_one_runner_with_two_engines() {
+        let (t, exe) = tequila_fixture();
+        let (dir, roaming) = (exe.parent().unwrap(), t.path().join("roaming"));
+        let launcher = dir.join("tequila-launcher.exe");
+        assert_eq!(picked(launcher.clone(), t.path()).unwrap(), (exe.clone(), None));
+        for f in ["native/tequila.exe", "native/tequila-native.exe"] {
+            assert_eq!(known_as(dir.join(f)), exe, "{f}");
+        }
+        assert!(!is_runner_name("tequila-mods.exe") && !is_runner_name("tequila-native.exe") && is_runner_name("Tequila.exe"));
+        let r = inspect(&exe, None, None).unwrap();
+        assert_eq!((r.name.as_str(), &r.native_dir, r.version.as_deref(), r.is_vodka, r.test), (TEQUILA, &dir.join("mods"), Some("0.8.2"), false, false));
+        assert!(r.native_disabled.is_none() && r.warnings.is_empty(), "{:?}", r.warnings);
+
+        // Its settings: in a folder of its own, not Vodka's, unless they lie beside it.
+        let config = |data: &str| serde_json::json!({ "paths": { "larpExe": exe, "dataDir": data } }).to_string();
+        for (folder, data) in [("app.skuza.vodka", "D:\\vodka"), ("app.tequila.launcher", "D:\\tequila")] {
+            fs::create_dir_all(roaming.join(folder)).unwrap();
+            fs::write(roaming.join(folder).join("launcher-config.json"), config(data)).unwrap();
+        }
+        assert_eq!(config_for(&exe, &roaming).unwrap().data, Some("D:\\tequila".into()));
+        fs::write(dir.join("launcher-config.json"), config("D:\\own")).unwrap();
+        assert_eq!(config_for(&exe, &roaming).unwrap().data, Some("D:\\own".into()));
+
+        // Each way its launcher switches mods off.
+        let off = || inspect(&exe, None, None).unwrap().native_disabled;
+        fs::create_dir_all(dir.join("mods")).unwrap();
+        fs::write(dir.join("mods/all-off.txt"), "").unwrap();
+        assert_eq!(off().as_deref(), Some("Native mods are switched off in Tequila's launcher."));
+        fs::remove_file(dir.join("mods/all-off.txt")).unwrap();
+        fs::create_dir_all(dir.join("ModLibrary")).unwrap();
+        for (state, is_off) in [(r#"{"active":"Vanilla"}"#, true), (r#"{"active":"Default","safe":true}"#, true), (r#"{"active":"Default","safe":false}"#, false)] {
+            fs::write(dir.join("ModLibrary/state.json"), state).unwrap();
+            assert_eq!(off().is_some(), is_off, "{state}");
+        }
+
+        // Its launcher's own VISE takes the place of Palm's in the Native engine.
+        fs::write(dir.join("native/vise_core.dll"), "MZ").unwrap();
+        assert!(inspect(&exe, None, None).unwrap().warnings[0].contains("Turn VISE off in Tequila's launcher"));
+
+        fs::remove_file(&exe).unwrap();
+        assert!(picked(launcher, t.path()).unwrap_err().to_string().starts_with("tequila.exe is not beside this launcher. Extract the whole Tequila download"));
+        assert!(names_own(TEQUILA, "Mod_Tequila-1.0.zip") && !names_own(TEQUILA, "Mod-vodka.zip"));
     }
 
     #[test]

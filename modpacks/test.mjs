@@ -78,6 +78,7 @@ try {
   const names = async (q) => (await call(`packs?${q}`))[1].packs.map((p) => p.name).sort();
   assert.deepEqual(await names("runner=LMB"), ["Any runner", "Vice Nights"]);
   assert.deepEqual(await names("runner=Vodka+Continued"), ["Any runner"], "a runner of its own, not everyone's packs");
+  assert.deepEqual(await names("runner=Tequila"), ["Any runner"]);
   assert.deepEqual(await names("runner=Shadder"), ["Any runner"]);
   assert.deepEqual(await names("runner=custom"), ["Own runner"]);
   assert.deepEqual(await names("intensity=light"), ["Any runner"]);

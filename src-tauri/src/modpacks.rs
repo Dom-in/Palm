@@ -240,7 +240,7 @@ pub struct Fit {
     switch_to: Option<PathBuf>,
 }
 
-const KNOWN: [&str; 5] = ["Vodka", "Shadder", runner::LMB, runner::SUSPECT, runner::CONTINUED];
+const KNOWN: [&str; 6] = ["Vodka", "Shadder", runner::LMB, runner::SUSPECT, runner::CONTINUED, runner::TEQUILA];
 
 fn fit(want: &For, using: Option<(&str, bool)>, others: &[PathBuf]) -> Fit {
     let Some((name, custom)) = using else { return Fit { state: "none", runner: String::new(), switch_to: None } };

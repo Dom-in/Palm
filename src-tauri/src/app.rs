@@ -678,7 +678,7 @@ fn local() -> PathBuf {
     std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default()
 }
 
-/// The settings of Vodka's launcher, or of Vodka Continued's when that is the runner.
+/// The settings of Vodka's launcher, or of Vodka Continued's or Tequila's when that is the runner.
 fn launcher(exe: &Path) -> Option<runner::LauncherConfig> {
     runner::config_for(exe, Path::new(&std::env::var_os("APPDATA")?))
 }
@@ -2719,7 +2719,7 @@ fn is_test(set: &Settings, exe: &Path) -> bool {
         && set.test_runners.get(&test_key(exe)).copied().unwrap_or_else(|| runner::inspect(exe, None, None).map_or_else(|_| runner::is_test_build(exe, None), |r| r.test))
 }
 
-/// Set up Shadder, LMB, Suspect, Vodka Continued or a custom folder, such as one with Vodka, without switching to it. One stable and one test build of each are
+/// Set up Shadder, LMB, Suspect, Vodka Continued, Tequila or a custom folder, such as one with Vodka, without switching to it. One stable and one test build of each are
 /// kept: a new one replaces the old of its kind and channel. `test` is the slot it was chosen for.
 #[tauri::command(async)]
 fn add_target(s: Tauri<App>, exe: PathBuf, test: Option<bool>) -> Res<Boot> {
@@ -2727,7 +2727,7 @@ fn add_target(s: Tauri<App>, exe: PathBuf, test: Option<bool>) -> Res<Boot> {
         let exe = runner::vodka_in(&exe).unwrap_or(exe);
         let (exe, launcher) = runner::picked(exe, &local())?;
         let r = runner::inspect(&exe, None, None)?;
-        ensure!(["Vodka", runner::CONTINUED, "Shadder", runner::LMB, runner::SUSPECT].contains(&r.name.as_str()) || r.custom, "Palm supports Shadder, LMB, Suspect, Vodka Continued and a custom folder here");
+        ensure!(["Vodka", runner::CONTINUED, runner::TEQUILA, "Shadder", runner::LMB, runner::SUSPECT].contains(&r.name.as_str()) || r.custom, "Palm supports Shadder, LMB, Suspect, Vodka Continued, Tequila and a custom folder here");
         let mut set = s.settings();
         let launcher = launcher.or_else(|| suspect_launcher(&set).filter(|_| r.name == runner::SUSPECT));
         if let Some(t) = test {
@@ -3515,8 +3515,8 @@ fn watch_sessions(app: &AppHandle) {
         // What was played while Palm was closed. A log is complete only once the game has ended.
         if !watched && !next.as_ref().is_some_and(|n| n.live) {
             let mut logs: Vec<_> = s.targets().iter().filter_map(|t| if runner::kind(&t.exe) == Some(runner::SUSPECT) { sessions::suspect(&t.exe) } else { sessions::lmb(&t.exe) }).collect();
-            let continued = s.targets().into_iter().map(|t| t.exe).filter(|e| runner::kind(e) == Some(runner::CONTINUED));
-            logs.extend(continued.chain([PathBuf::new()]).filter_map(|e| sessions::vodka(&launcher(&e)?.path.parent()?.join("logs/launcher.log"))));
+            let like_vodka = s.targets().into_iter().map(|t| t.exe).filter(|e| runner::kind(e).and_then(runner::own_launcher).is_some());
+            logs.extend(like_vodka.chain([PathBuf::new()]).filter_map(|e| sessions::vodka(&launcher(&e)?.path.parent()?.join("logs/launcher.log"))));
             next = sessions::later(next, logs);
         }
         let first = !watched;

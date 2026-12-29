@@ -11,7 +11,7 @@ use regex::Regex;
 
 use crate::{keys, runner::{self, Runner}};
 
-/// Vodka's built-in keys, as its README names them ("Other shortcuts", the overlay and the
+/// Vodka's built-in keys, which Tequila kept, as its README names them ("Other shortcuts", the overlay and the
 /// settings menu). `true`: read only while keyboard and mouse controls are on.
 const VODKA: [(&str, &str, bool); 7] = [
     ("F5", "Use on-foot controls for a moment", true),
@@ -179,7 +179,12 @@ pub fn list(r: &Runner) -> Found {
     };
     let (on, bound) = file.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).as_deref().map(read).unwrap_or((true, vec![]));
     let mut keys = vec![];
-    if r.is_vodka {
+    if r.is_vodka || r.name == runner::TEQUILA {
+        // Tequila's Native engine has a second menu.
+        let native = |p: &PathBuf| crate::fsx::read_json::<serde_json::Value>(p).is_ok_and(|j| j["launch"]["engine"] == "native");
+        if r.name == runner::TEQUILA && r.launcher_config.as_ref().is_some_and(native) {
+            keys.push(RunnerKey { key: "F1".into(), action: "Settings menu".into(), built_in: true, off: false });
+        }
         keys.extend(VODKA.iter().map(|(key, action, needs)| RunnerKey { key: (*key).into(), action: (*action).into(), built_in: true, off: *needs && !on }));
     } else if runner::is_suspect_native(&r.exe) {
         keys.push(RunnerKey { key: "F1".into(), action: SUSPECT[0].2.into(), built_in: true, off: false });

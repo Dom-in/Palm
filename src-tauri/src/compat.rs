@@ -1442,20 +1442,21 @@ mod tests {
         let test = |build: &str, yes, n, dev| Works { build: build.into(), name: build.into(), yes, n, dev };
         let said = |r: &str, yes| Said { runner: r.into(), yes, quote: "q".into() };
         // Vodka's success is no news about the others, and neither are its forks'.
-        assert_eq!(state(&works(9, 9, false)), [y, u, u, u, u]);
-        assert_eq!(state(&ModInfo { works: vec![test("vodka-rdna", 5, 5, false), test("larp", 5, 5, false)], ..Default::default() }), [u, u, u, u, u]);
-        assert_eq!(state(&ModInfo { works: vec![test("vodka", 0, 4, false), test("larp-more-better", 1, 1, true)], ..Default::default() }), [n, u, y, u, u]);
-        assert_eq!(state(&ModInfo { works: vec![test("vodka-continued", 4, 4, false)], ..Default::default() }), [u, u, u, u, y]);
+        assert_eq!(state(&works(9, 9, false)), [y, u, u, u, u, u]);
+        assert_eq!(state(&ModInfo { works: vec![test("vodka-rdna", 5, 5, false), test("larp", 5, 5, false)], ..Default::default() }), [u, u, u, u, u, u]);
+        assert_eq!(state(&ModInfo { works: vec![test("vodka", 0, 4, false), test("larp-more-better", 1, 1, true)], ..Default::default() }), [n, u, y, u, u, u]);
+        assert_eq!(state(&ModInfo { works: vec![test("vodka-continued", 4, 4, false)], ..Default::default() }), [u, u, u, u, y, u]);
+        assert_eq!(state(&ModInfo { works: vec![test("recompdev-tequila", 4, 4, false)], ..Default::default() }), [u, u, u, u, u, y]);
         // One stranger's report, good or bad, confirms nothing.
-        assert_eq!(state(&works(1, 1, false)), [u, u, u, u, u]);
-        assert_eq!(state(&works(0, 1, false)), [u, u, u, u, u]);
+        assert_eq!(state(&works(1, 1, false)), [u, u, u, u, u, u]);
+        assert_eq!(state(&works(0, 1, false)), [u, u, u, u, u, u]);
         // The author fills a gap, and settles few reports, but never overrules testers.
         let mut m = ModInfo { said: vec![said("Vodka", true), said("Shadder", false), said("LMB", true)], ..works(1, 4, false) };
-        assert_eq!(state(&m), [n, n, y, u, u]);
+        assert_eq!(state(&m), [n, n, y, u, u, u]);
         m.works[0] = test("vodka", 1, 1, false);
-        assert_eq!(state(&m), [y, n, y, u, u]);
+        assert_eq!(state(&m), [y, n, y, u, u, u]);
         m.works[0] = test("vodka", 0, 1, false);
-        assert_eq!(state(&m), [u, n, y, u, u]);
+        assert_eq!(state(&m), [u, n, y, u, u, u]);
     }
 
     #[test]
@@ -1465,7 +1466,7 @@ mod tests {
         let info = works(9, 9, false);
         let titles = |r: &Runner| before_download(&info, &Env::new(Some(r), None, &[], &[])).findings.into_iter().map(|f| f.title).collect::<Vec<_>>();
         assert!(titles(&r).iter().any(|t| t == "Works on Vodka for 9 of 9 testers"));
-        for name in ["Shadder", "LMB", "Suspect", runner::CONTINUED] {
+        for name in ["Shadder", "LMB", "Suspect", runner::CONTINUED, runner::TEQUILA] {
             (r.name, r.is_vodka) = (name.into(), false);
             let all = titles(&r);
             assert!(all.iter().any(|t| *t == format!("No {name} test results")) && !all.iter().any(|t| t.replace(runner::CONTINUED, "").contains("Vodka")), "{all:?}");

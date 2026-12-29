@@ -231,7 +231,7 @@ fn read_release(r: &Value, gitlab: bool) -> Release {
     }
 }
 
-/// A mod's own build for LMB (or for larp, which it is built on) Suspect or Vodka Continued comes before the one for Vodka there.
+/// A mod's own build for LMB (or for larp, which it is built on), Suspect, Vodka Continued or Tequila comes before the one for Vodka there.
 pub fn prefer(all: &mut [Release], runner: &str) {
     for r in all {
         for a in r.assets.iter_mut().filter(|a| a.unusable.is_none() && names_own(runner, &a.name)) {
@@ -343,6 +343,7 @@ mod tests {
         };
         let top = |names: &[&str]| pick(names, crate::runner::LMB);
         assert_eq!(pick(&["Mod-vodka.zip", "Mod-vodka-continued.zip", "Mod-larp.zip"], crate::runner::CONTINUED).as_deref(), Some("Mod-vodka-continued.zip"));
+        assert_eq!(pick(&["Mod-vodka.zip", "Mod-tequila.zip"], crate::runner::TEQUILA).as_deref(), Some("Mod-tequila.zip"));
         assert_eq!(pick(&["Mod-vodka.zip", "Mod-larp.zip"], crate::runner::CONTINUED).as_deref(), Some("Mod-vodka.zip"));
         assert_eq!(top(&["Mod-vodka.zip", "Mod-larp.zip"]).as_deref(), Some("Mod-larp.zip"));
         assert_eq!(top(&["Mod-vodka.zip", "Mod-LarpCity.zip"]).as_deref(), Some("Mod-vodka.zip"));

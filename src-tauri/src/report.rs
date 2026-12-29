@@ -290,7 +290,7 @@ pub fn make(s: &App, draft: Draft, window: &[String]) -> Made {
     })));
 
     let of = |t: &app::TargetInfo| json!({"name": t.name, "version": t.version, "test": t.test, "current": t.current, "running": t.running, "mods": t.mods, "error": t.error, "warnings": t.warnings});
-    let kinds: serde_json::Map<String, Value> = ["Vodka", "Shadder", "LMB", runner::SUSPECT, runner::CONTINUED].iter().map(|k| ((*k).into(), json!(targets.iter().any(|t| runner::kind(&t.exe) == Some(k))))).collect();
+    let kinds: serde_json::Map<String, Value> = ["Vodka", "Shadder", "LMB", runner::SUSPECT, runner::CONTINUED, runner::TEQUILA].iter().map(|k| ((*k).into(), json!(targets.iter().any(|t| runner::kind(&t.exe) == Some(k))))).collect();
     files.insert("runner-info.json".into(), page(json!({
         "setUp": kinds,
         "all": targets.iter().map(of).collect::<Vec<_>>(),
