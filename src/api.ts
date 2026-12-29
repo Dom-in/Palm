@@ -6,7 +6,7 @@ import { en, locale, t } from "./i18n";
 
 export type Works = { build: string; name: string; yes: number; n: number; dev: boolean };
 /** A download Windows Security blocked. `sha256` is the download's own; `published`: it is the one its source names. */
-export type Blocked = { file: string; /** The flagged files inside it. */ inner: string[]; threat: string | null; version: string | null; from: string; sha256: string | null; published: boolean };
+export type Blocked = { file: string; /** The flagged files inside it. */ inner: string[]; threat: string | null; version: string | null; from: string; sha256: string | null; published: boolean; /** How much the name of the threat says. */ grade: "unwanted" | "guess" | "unnamed" | "confirmed" };
 /** Does a mod work on one runner: confirmed, confirmed not, or nobody knows. */
 export type Word = { runner: string; status: "yes" | "no" | "unknown"; /** The author's own sentence. */ quote: string | null; kind: "works" | "mixed" | "broken" | "early" | "author" | "none"; yes: number; total: number; text: string };
 export type ModInfo = {
@@ -123,7 +123,7 @@ export type Settings = {
   /** Mods that come with a program may be downloaded. */
   allowPrograms: boolean;
   /** Mods let through one by one while the others stay blocked. */
-  allowedPrograms: { uid: string; name: string }[];
+  allowedPrograms: { uid: string; name: string; /** The mod may come, its program stays out. */ without?: boolean }[];
   /** The Windows key code that shows it, with its modifiers as in `keyCode`. */
   keysInGameKey: number;
 };
@@ -221,6 +221,8 @@ export type Boot = {
   showNotes: boolean;
   /** The notice that Palm supports Vodka Continued was not read yet. */
   showVodka: boolean;
+  /** The developer's word about virus warnings was not read yet. */
+  showWarnings: boolean;
   /** The Windows account name, for the welcome on Home. */
   userName: string | null;
   /** This palm.exe, for connecting an AI agent. */
@@ -269,6 +271,8 @@ export type Review = {
   targets: string[];
   report: Report;
   installed: string | null;
+  /** Programs in it that are left out so far, and that the user has not decided about. */
+  ask: Assessed[];
 };
 export type RecFile = { path: string; sha256: string; slot: Slot | null; backup: string | null; game: boolean };
 export type Rec = {
@@ -383,7 +387,9 @@ export type PackOpen = {
 export type PackHere = { id: string; name: string; version: number; runnerDir: string; at: string; added: string[]; missing: string[] };
 /** `latest` null: not known right now. */
 export type PackFollowed = PackHere & { latest: number | null; gone: boolean };
-export type PackProgram = { file: string; size: number; kind: "setup" | "runtime" | "updater" | "converter" | "settings" | "launcher" | "unknown"; place: "alone" | "inside" | "beside"; /** The mod author's own words. */ said: string | null };
+export type PackProgram = { file: string; size: number; kind: "setup" | "runtime" | "updater" | "converter" | "settings" | "launcher" | "unknown"; place: "alone" | "inside" | "beside"; /** The mod author's own words. */ said: string | null; /** Only an installer: Palm does its work, so nobody has to decide about it. */ left_out: boolean };
+/** What Palm found out about a program in a download, without starting it. */
+export type Assessed = Omit<PackProgram, "left_out"> & { sha256: string; class: "high" | "unverified" | "expected"; signer: string | null; /** What it is able to do. */ can: string[]; /** Signs of malware. */ signs: string[] };
 /** What a mod's download holds. "later": only known once downloaded. "hand": the user downloads it on its site. */
 export type Scan = { state: "clean" | "programs" | "later" | "hand" | "gone" | "failed"; why: string | null; version: string | null; size: number; sha256: string | null; programs: PackProgram[]; odd: { file: string; why: string; /** Palm does not install it. */ left_out: boolean }[]; allowed: boolean };
 
@@ -407,7 +413,8 @@ export const api = {
   boot: () => invoke<Boot>("boot"),
   dismissNotice: () => invoke<void>("dismiss_notice"),
   /** Let the program in this one mod through; with a path, only in that file of the user's own. */
-  allowProgram: (uid: string, path?: string) => invoke<void>("allow_program", { uid, path }),
+  /** With `without`, the mod may come and its program stays out. */
+  allowProgram: (uid: string, path: string | undefined, without: boolean) => invoke<void>("allow_program", { uid, path, without }),
   saveSettings: (settings: Settings) => invoke<Boot>("save_settings", { settings }),
   forgetTarget: (exe: string) => invoke<Boot>("forget_target", { exe }),
   /** `test` says which slot it was chosen for: the stable or the test build. */
@@ -415,6 +422,7 @@ export const api = {
   setRunnerTest: (exe: string, test: boolean) => invoke<Boot>("set_runner_test", { exe, test }),
   palmNotes: (fresh = false) => invoke<Release[]>("palm_notes", { fresh }),
   notesSeen: () => invoke<void>("notes_seen"),
+  warningsSeen: () => invoke<void>("warnings_seen"),
   vodkaSeen: () => invoke<void>("vodka_seen"),
   gameMods: () => invoke<GameMod[]>("game_mods"),
   movePreview: (from: string, to: string) => invoke<MovePreview>("move_preview", { from, to }),
@@ -512,6 +520,8 @@ export const api = {
   blocked: (uid: string) => invoke<Blocked | null>("blocked", { uid }),
   /** Makes the blocked file an exclusion in Windows Security. Windows asks for permission. */
   allowBlocked: (uid: string) => invoke<void>("allow_blocked", { uid }),
+  /** Has Windows Security fetch its newest definitions. True when newer ones came. */
+  defenderUpdate: () => invoke<boolean>("defender_update"),
   openProtectionHistory: () => invoke<void>("open_protection_history"),
   reveal: (path: string) => invoke<void>("reveal", { path }),
   startGame: () => invoke<void>("start_game"),

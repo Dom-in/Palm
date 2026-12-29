@@ -1208,6 +1208,17 @@ dialog:has(.giant) > header .icon {
 .giant li > b {
   font-size: 17px;
 }
+.letter {
+  display: grid;
+  gap: 1.8vh;
+  max-width: 1000px;
+  margin: 2.6vh auto 1vh;
+  font-size: clamp(17px, 2.5vh, 23px);
+  line-height: 1.5;
+}
+.letter p {
+  margin: 0;
+}
 /* Good news: the same sheet in Palm's own violet. */
 dialog:has(.good) {
   border-color: rgb(171 132 255 / 0.45);

@@ -2,7 +2,7 @@
 // when the user has something to decide.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { api, VICEHOOK, VISE, type Blocked, type From, type Installed, type Item, type Review, type Word } from "./api";
+import { api, VICEHOOK, VISE, type Assessed, type Blocked, type From, type Installed, type Item, type Review, type Word } from "./api";
 import { play } from "./sound";
 import { t, tr } from "./i18n";
 
@@ -11,9 +11,9 @@ export type Failed = { uid: string; name: string; tag?: string; error: string };
 
 export type Job = { phase: "start" | "download" | "verify" | "ask" | "install" | "done"; pct: number };
 export type Target = { key: string; name: string; tag?: string; asset?: string; from?: From };
-export type Ask = { name: string; review?: Review; manual?: string; site?: boolean; uid?: string; /** Nothing, or nothing good, is known about the runner in use. */ word?: Word; /** Windows Security blocked the download. */ blocked?: Blocked; /** It holds a program and the user has not allowed that. The path: a file of their own. */ program?: { path?: string }; answer: (a: Answer) => void };
-/** Go on with this review, get VISE or another mod it needs first, use a file the user downloaded, say that the file is a program, or stop. */
-export type Answer = { token: string } | { path: string } | { dep: string; name: string } | "vise" | "go" | "program" | null;
+export type Ask = { name: string; review?: Review; manual?: string; site?: boolean; uid?: string; /** Nothing, or nothing good, is known about the runner in use. */ word?: Word; /** Windows Security blocked the download. */ blocked?: Blocked; /** It holds a program and the user has not allowed that. The path: a file of their own. The list: the mod can come without them. */ program?: { path?: string; list?: Assessed[] }; answer: (a: Answer) => void };
+/** Go on with this review, get VISE or another mod it needs first, use a file the user downloaded, say that the file is a program, leave its program out, or stop. */
+export type Answer = { token: string } | { path: string } | { dep: string; name: string } | "vise" | "go" | "program" | "without" | null;
 
 /** How to get the installed version of a mod once more: from Palm's own download, else from its source. Null: only the user can. */
 export function again({ record: r }: Installed, items: Item[]): Target | null {
@@ -40,7 +40,7 @@ const KEPT = "Palm saved this program, but never starts it. Programs can harm yo
 const alsoStopped = (why: string, names: string[]) => (names.length ? `${why.replace(/[.。]$/, "")}. ${t("Not installed because of this: {names}.", { names: names.join(", ") })}` : why);
 
 const whatBlocked = async (t: Target): Promise<Blocked> =>
-  (await api.blocked(t.key).catch(() => null)) ?? { file: t.name, inner: [], threat: null, version: null, from: "", sha256: null, published: false };
+  (await api.blocked(t.key).catch(() => null)) ?? { file: t.name, inner: [], threat: null, version: null, from: "", sha256: null, published: false, grade: "unnamed" };
 
 export function useInstaller(onInstalled: (name: string) => Promise<void>, fail: (text: string, failed: Failed) => void, fetchLoaders: () => boolean, doubt: (uid: string) => Word | null, kept: (name: string, program?: string) => void, reload: () => Promise<void>) {
   const [jobs, setJobs] = useState<Record<string, Job>>({});
@@ -100,7 +100,8 @@ export function useInstaller(onInstalled: (name: string) => Promise<void>, fail:
   const ask = useCallback(
     (a: Omit<Ask, "answer">) =>
       new Promise<Answer>((resolve) => {
-        play("warn");
+        // Not knowing whether a mod works on a runner is no alarm.
+        if (a.word?.status !== "unknown") play("warn");
         const full: Ask = {
           ...a,
           answer: (x) => {
@@ -117,6 +118,7 @@ export function useInstaller(onInstalled: (name: string) => Promise<void>, fail:
   const fetchAndCheck = useCallback(
     async (t: Target): Promise<Review | null> => {
       let { from, tag } = t;
+      let refreshed = false;
       for (;;) {
         try {
           if (!from) {
@@ -152,7 +154,7 @@ export function useInstaller(onInstalled: (name: string) => Promise<void>, fail:
             const path = from && "file" in from ? from.file : undefined;
             set(t.key, { phase: "ask", pct: 1 });
             if ((await ask({ name: t.name, uid: t.key, program: { path } })) !== "go") return null;
-            await api.allowProgram(t.key, path);
+            await api.allowProgram(t.key, path, false);
             await reload();
             set(t.key, { phase: "start", pct: 0 });
             // Palm removed its own download when it blocked the mod.
@@ -161,6 +163,14 @@ export function useInstaller(onInstalled: (name: string) => Promise<void>, fail:
           }
           if (e instanceof Cancelled || !why.startsWith("Windows Security")) throw e;
           const blocked = await whatBlocked(t);
+          // Microsoft withdraws false alarms with new definitions. Palm's own download can be had again, so it is checked with those first.
+          if (!refreshed && (!from || "download" in from)) {
+            refreshed = true;
+            if (await api.defenderUpdate().catch(() => false)) {
+              [from, tag] = [undefined, blocked.version ?? tag];
+              continue;
+            }
+          }
           set(t.key, { phase: "ask", pct: 1 });
           if ((await ask({ name: t.name, uid: t.key, blocked })) !== "go") return null;
           set(t.key, { phase: "start", pct: 0 });
@@ -192,6 +202,16 @@ export function useInstaller(onInstalled: (name: string) => Promise<void>, fail:
         if (!got) return false;
         let review = got;
         token = review.token;
+        if (review.ask.length) {
+          const path = t.from && "file" in t.from ? t.from.file : undefined;
+          set(t.key, { phase: "ask", pct: 1 });
+          const a = await ask({ name: t.name, uid: t.key, program: { path, list: review.ask } });
+          if (a !== "go" && a !== "without") return false;
+          await api.allowProgram(t.key, path, a === "without");
+          await reload();
+          set(t.key, { phase: "verify", pct: 1 });
+          review = await api.choose(token, review.plan.variant, "auto", review.plan.replaceGame);
+        }
         let accepted = false;
         const fetched = new Set<string>();
         for (;;) {
@@ -265,7 +285,7 @@ export function useInstaller(onInstalled: (name: string) => Promise<void>, fail:
         end(ok);
       }
     },
-    [ask, doubt, fail, fetchAndCheck, fetchLoaders, kept, onInstalled, set],
+    [ask, doubt, fail, fetchAndCheck, fetchLoaders, kept, onInstalled, reload, set],
   );
 
   return { jobs, ask: asks[0] as Ask | undefined, install, onDownloads };

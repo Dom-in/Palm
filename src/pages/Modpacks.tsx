@@ -1,8 +1,8 @@
 // "Modpacks": collections of mods that users share. Find one, look into it, install it, and look after your own.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Boxes, Check, CircleHelp, Cpu, Download, ExternalLink, FileWarning, Flag, Globe, KeyRound, Loader2, Pencil, Plus, RefreshCw, Search, ShieldAlert, ShieldCheck, ShieldQuestion, Trash2, Wrench, X } from "lucide-react";
-import { ago, api, day, size, type Pack, type PackFollowed, type PackMod, type PackOpen, type PackProgram, type PackRunner, type Scan } from "../api";
-import { INTENSITY, PACK_RUNNERS, suits, type PackState, type Picks } from "../packs";
+import { ago, api, day, size, type Pack, type PackFollowed, type PackMod, type PackOpen, type PackRunner, type Scan } from "../api";
+import { INTENSITY, KIND, PACK_RUNNERS, PLACE, suits, toDecide, type PackState, type Picks } from "../packs";
 import { Art, Button, Empty, Head, inUse, Link, Modal, Run, RunnerPick, StarIt, Tabs, useStore } from "../ui";
 import { en, t, tn, tr } from "../i18n";
 import { Tour, type Stop } from "../Tour";
@@ -486,23 +486,10 @@ function CreatorKey({ name, onClose, onDone }: { name: string; onClose: () => vo
 
 // ---- One pack
 
-const KIND: Record<PackProgram["kind"], string> = {
-  setup: en("Going by its name, it installs something on your PC. Palm leaves setup programs out."),
-  runtime: en("Going by its name, it installs parts of Windows that programs need, such as .NET."),
-  updater: en("Going by its name, it looks for updates by itself."),
-  converter: en("Going by its name, it converts or unpacks files for the mod."),
-  settings: en("Going by its name, it changes the mod's settings."),
-  launcher: en("Going by its name, it starts something else."),
-  unknown: en("Its name does not say what it does."),
-};
-const PLACE: Record<PackProgram["place"], string> = {
-  alone: en("The mod is this program. Without it, nothing is left of the mod."),
-  inside: en("It lies among the mod's files, so the mod may need it."),
-  beside: en("It lies apart from the mod's files. The mod probably works without starting it."),
-};
+type Pick = "allow" | "without" | "skip";
 
 /** A mod with a program: what is known about it, from whom, and the user's decision. */
-function Warning({ mod, scan, pick, onPick }: { mod: PackMod; scan: Scan; pick: "allow" | "skip" | null; onPick?: (p: "allow" | "skip") => void }) {
+function Warning({ mod, scan, pick, onPick }: { mod: PackMod; scan: Scan; pick: Pick | null; onPick?: (p: Pick) => void }) {
   const s = useStore();
   const listed = s.catalogue?.mods.find((m) => m.uid === mod.uid);
   const page = listed?.repoUrl || listed?.page || (mod.uid.startsWith("github:") ? `https://github.com/${mod.uid.slice(7)}` : "");
@@ -512,7 +499,7 @@ function Warning({ mod, scan, pick, onPick }: { mod: PackMod; scan: Scan; pick: 
         <ShieldAlert size={20} aria-hidden />
         <b>{t("{name} comes with a program", { name: listed?.name ?? mod.name })}</b>
       </header>
-      {scan.programs.map((p) => {
+      {toDecide(scan).map((p) => {
         const why = mod.programs.find((x) => x.file.toLowerCase() === p.file.toLowerCase())?.why;
         return (
           <div key={p.file} className="pack-prog">
@@ -556,6 +543,11 @@ function Warning({ mod, scan, pick, onPick }: { mod: PackMod; scan: Scan; pick: 
             <Button aria-pressed={pick === "skip"} onClick={() => onPick("skip")}>
               {t("Leave this mod out")}
             </Button>
+            {toDecide(scan).every((p) => p.place !== "alone") && (
+              <Button aria-pressed={pick === "without"} title={t("Palm installs the mod and leaves the program out.")} onClick={() => onPick("without")}>
+                {t("Install without the program")}
+              </Button>
+            )}
             <Button aria-pressed={pick === "allow"} title={t("Also for its later updates. You can take this back in Settings, Behaviour.")} onClick={() => onPick("allow")}>
               {t("Install it with the program")}
             </Button>
@@ -654,7 +646,7 @@ function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
   const [error, setError] = useState("");
   const [scans, setScans] = useState<Record<string, Scan>>({});
   const [again, setAgain] = useState(0);
-  const [picks, setPicks] = useState<Record<string, "allow" | "skip">>({});
+  const [picks, setPicks] = useState<Record<string, Pick>>({});
   const [stay, setStay] = useState<string[]>([]);
   const [sure, setSure] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -699,14 +691,21 @@ function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
   const { pack, here } = o;
   const coming = pack.mods.filter((m) => ["install", "update"].includes(act.get(m.uid)?.act ?? ""));
   const checked = pack.mods.filter((m) => scans[m.uid]);
-  const risky = pack.mods.filter((m) => scans[m.uid]?.programs.length);
+  const risky = pack.mods.filter((m) => toDecide(scans[m.uid]).length);
   const strange = pack.mods.flatMap((m) => scans[m.uid]?.odd.map((x) => ({ ...x, mod: m.name })) ?? []);
   const odd = strange.filter((x) => !x.left_out);
   const leftOut = strange.filter((x) => x.left_out);
   const later = pack.mods.filter((m) => ["later", "failed"].includes(scans[m.uid]?.state ?? ""));
   const byHand = pack.mods.filter((m) => scans[m.uid]?.state === "hand");
-  const pickOf = (uid: string) => picks[uid] ?? (scans[uid]?.allowed ? "allow" : null);
-  const open = coming.filter((m) => scans[m.uid]?.programs.length && !pickOf(m.uid));
+  const pickOf = (uid: string): Pick | null =>
+    picks[uid] ??
+    (scans[uid]?.allowed
+      ? "allow"
+      : // A program apart from the mod's files is probably not needed. It stays out unless the user wants it.
+        s.boot.settings.allowedPrograms.some((a) => a.uid === uid && a.without) || toDecide(scans[uid]).every((p) => p.place === "beside")
+        ? "without"
+        : null);
+  const open = coming.filter((m) => toDecide(scans[m.uid]).length && !pickOf(m.uid));
   const ready = coming.filter((m) => pickOf(m.uid) !== "skip" && scans[m.uid]?.state !== "gone");
   const fresh = !!here && here.version < pack.version;
   const settled = !!here && !fresh && !coming.length;
@@ -735,7 +734,8 @@ function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
     if (now.pack.mods.some((m) => !scans[m.uid])) return;
     if (now.fit.state !== o.fit.state || now.fit.runner !== o.fit.runner) return s.toast(t("The runner does not fit."), true);
     const all: Picks = {
-      allow: coming.filter((m) => scans[m.uid]?.programs.length && pickOf(m.uid) === "allow").map((m) => m.uid),
+      allow: coming.filter((m) => toDecide(scans[m.uid]).length && pickOf(m.uid) === "allow").map((m) => m.uid),
+      without: coming.filter((m) => toDecide(scans[m.uid]).length && pickOf(m.uid) === "without").map((m) => m.uid),
       skip: coming.filter((m) => pickOf(m.uid) === "skip").map((m) => m.uid),
       remove: now.leaving.filter((x) => !stay.includes(x.id)).map((x) => x.id),
       scans,

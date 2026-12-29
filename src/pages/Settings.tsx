@@ -406,21 +406,21 @@ export function SettingsPage() {
           {toggle("startupNotice", t("Show the game files notice at start"), t("Palm does not include GTA VI. You supply your own game files."))}
           {toggle("deleteAfterInstall", t("Delete the download after installing"))}
           <Line
-            name={t("Block mods that come with a program (.exe)")}
+            name={t("Block programs (.exe) that come with mods")}
             text={
               set.allowPrograms ? (
                 <b className="bad-text">{t("Blocking is off. This is not safe: a program from a mod can harm your PC. Turn it back on.")}</b>
               ) : (
-                t("Recommended. When a mod brings a program, Palm asks whether to allow just that mod. VISE and ViceHook are not affected.")
+                t("Recommended. When a mod brings a program, Palm asks whether to install the mod with or without it. VISE and ViceHook are not affected.")
               )
             }
           >
-            <Switch on={!set.allowPrograms} label={t("Block mods that come with a program (.exe)")} onChange={(v) => (v ? void programs(false) : setDanger(true))} />
+            <Switch on={!set.allowPrograms} label={t("Block programs (.exe) that come with mods")} onChange={(v) => (v ? void programs(false) : setDanger(true))} />
           </Line>
           {!set.allowPrograms &&
             set.allowedPrograms.map((a) => (
-              <Line key={a.uid} name={a.name} text={t("You allowed the program in this mod.")}>
-                <Button onClick={() => void save({ allowedPrograms: set.allowedPrograms.filter((x) => x.uid !== a.uid) })}>{t("Block it again")}</Button>
+              <Line key={a.uid} name={a.name} text={a.without ? t("Palm leaves the program out of this mod.") : t("You allowed the program in this mod.")}>
+                <Button onClick={() => void save({ allowedPrograms: set.allowedPrograms.filter((x) => x.uid !== a.uid) })}>{a.without ? t("Ask me again") : t("Block it again")}</Button>
               </Line>
             ))}
         </section>

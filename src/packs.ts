@@ -1,6 +1,6 @@
 // Community modpacks: what the interface knows about them, and installing one mod after the other.
 import { useCallback, useRef, useState } from "react";
-import { api, VICEHOOK, VISE, type Boot, type PackOpen, type PackRunner, type Scan } from "./api";
+import { api, VICEHOOK, VISE, type Boot, type PackOpen, type PackProgram, type PackRunner, type Scan } from "./api";
 import type { Target } from "./install";
 import { en, t, tn } from "./i18n";
 
@@ -13,6 +13,26 @@ export const INTENSITY: Record<string, { name: string; about: string; bars: numb
   heavy: { name: en("Heavy"), about: en("Clearly more work for graphics card, processor or memory."), bars: 3 },
   "very-heavy": { name: en("Very Heavy"), about: en("For strong PCs only. Expect a big drop in frames."), bars: 4 },
 };
+
+/** What a program is for, going by its name. */
+export const KIND: Record<PackProgram["kind"], string> = {
+  setup: en("Going by its name, it installs something on your PC. Palm leaves setup programs out."),
+  runtime: en("Going by its name, it installs parts of Windows that programs need, such as .NET."),
+  updater: en("Going by its name, it looks for updates by itself."),
+  converter: en("Going by its name, it converts or unpacks files for the mod."),
+  settings: en("Going by its name, it changes the mod's settings."),
+  launcher: en("Going by its name, it starts something else."),
+  unknown: en("Its name does not say what it does."),
+};
+/** Whether the mod needs it, going by where it lies. */
+export const PLACE: Record<PackProgram["place"], string> = {
+  alone: en("The mod is this program. Without it, nothing is left of the mod."),
+  inside: en("It lies among the mod's files, so the mod probably needs it."),
+  beside: en("It lies apart from the mod's files. The mod probably works without starting it."),
+};
+
+/** The programs somebody has to decide about. */
+export const toDecide = (x: Scan | undefined) => x?.programs.filter((p) => !p.left_out) ?? [];
 
 /** Does a pack fit the runner in use, as far as a list can say. Null: Palm cannot tell, or no runner is set up. */
 export const suits = (r: PackRunner, b: Boot): boolean | null => {
@@ -27,7 +47,7 @@ export const suits = (r: PackRunner, b: Boot): boolean | null => {
 export type PackState = "wait" | "busy" | "ok" | "left" | "failed";
 export type PackRun = { id: string; name: string; mods: Record<string, PackState>; over: boolean };
 /** What the user decided on the pack's page. */
-export type Picks = { /** Mods whose program may come along. */ allow: string[]; skip: string[]; /** Records of mods no longer in the pack. */ remove: string[]; scans: Record<string, Scan> };
+export type Picks = { /** Mods whose program may come along. */ allow: string[]; /** Mods that come without theirs. */ without: string[]; skip: string[]; /** Records of mods no longer in the pack. */ remove: string[]; scans: Record<string, Scan> };
 
 const isLoader = (uid: string) => uid === VISE || uid === VICEHOOK;
 
@@ -66,7 +86,7 @@ export function usePacks(install: (t: Target, asked?: boolean) => Promise<boolea
                 const got = await api.addLink(`https://github.com/${x.uid.slice(7)}`);
                 if (got.uid !== x.uid) throw new Error(t("This mod is now somewhere else. Palm does not follow it by itself."));
               }
-              if (picks.allow.includes(x.uid)) await api.allowProgram(x.uid);
+              if (picks.allow.includes(x.uid) || picks.without.includes(x.uid)) await api.allowProgram(x.uid, undefined, picks.without.includes(x.uid));
               ok = await install({ key: x.uid, name: mod.name, tag: mod.version ? (picks.scans[x.uid]?.version ?? mod.version) : undefined }, true);
             } catch (e) {
               toast(`${mod.name}: ${e instanceof Error ? e.message : String(e)}`, true);

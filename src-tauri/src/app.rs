@@ -16,6 +16,7 @@ use tauri_plugin_updater::UpdaterExt;
 
 use crate::{
     archive, browser,
+    assess::{self, Assessed},
     compat::{self, Env, Integrity, Level, Report, Word},
     defender,
     detect, downloads::{self, Downloads, Item},
@@ -29,7 +30,7 @@ use crate::{
     plan::{self, Place, Plan},
     pe, places, play, policy, relocate, report, runnerkeys,
     runner::{self, FoundMod, Runner},
-    saves, sessions,
+    saves, security, sessions,
     hunt::{self, Hunt, Step},
     sets::{self, Sets},
     signin,
@@ -44,6 +45,9 @@ use crate::foundation::{self, VISE};
 pub struct Allowed {
     uid: String,
     name: String,
+    /// The other answer: the mod comes, its program stays out.
+    #[serde(default)]
+    without: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -99,6 +103,8 @@ pub struct Settings {
     /// its own: who read the older one, about Vodka's end alone, sees this one once.
     #[serde(rename = "seenContinued")]
     pub seen_vodka: bool,
+    /// The developer's word about virus warnings was read.
+    pub seen_warnings: bool,
     /// Show the notice about game files each time Palm starts.
     pub startup_notice: bool,
     /// "auto" follows the Windows language; otherwise "en", "de" or "zh".
@@ -193,6 +199,7 @@ impl Default for Settings {
             move_skipped: None,
             seen_notes: String::new(),
             seen_vodka: false,
+            seen_warnings: false,
             startup_notice: true,
             language: "auto".into(),
             agents_on: false,
@@ -223,6 +230,7 @@ struct Staged {
     /// The file it came from: where a file of the user's own is, and its checksum.
     own: Option<PathBuf>,
     sha256: String,
+    looked: security::Looked,
 }
 
 pub struct App {
@@ -548,21 +556,28 @@ impl App {
     /// May this mod bring a program?
     pub(crate) fn allows(&self, uid: &str) -> bool {
         let set = self.settings();
-        set.allow_programs || set.allowed_programs.iter().any(|a| a.uid == uid)
+        set.allow_programs || set.allowed_programs.iter().any(|a| a.uid == uid && !a.without)
     }
     /// The user lets this one mod through. A file of their own is known by its contents only: any other
-    /// file may carry the same name.
-    fn let_through(&self, uid: &str, path: Option<&Path>) -> Result<()> {
+    /// file may carry the same name. `without`: the mod may come, its program stays out, also of later versions.
+    fn let_through(&self, uid: &str, path: Option<&Path>, without: bool) -> Result<()> {
+        // What is unpacked already goes on from there.
+        for st in lock(&self.staged).values_mut().filter(|st| if path.is_some() { st.own.as_deref() == path } else { st.info.uid == uid }) {
+            st.programs = !without;
+        }
         if let Some(p) = path {
-            lock(&self.let_through).insert(fsx::sha256_file(p)?);
+            if !without {
+                lock(&self.let_through).insert(fsx::sha256_file(p)?);
+            }
             return Ok(());
         }
         let m = self.find(uid)?;
         ensure!(!policy::unlisted(&m), "Palm does not support this mod.");
         let mut set = self.settings();
-        if !set.allowed_programs.iter().any(|a| a.uid == uid) {
-            say(&self.data, &format!("The user allows the program in {uid}"));
-            set.allowed_programs.push(Allowed { uid: uid.into(), name: m.name });
+        if !set.allowed_programs.iter().any(|a| a.uid == uid && a.without == without) {
+            say(&self.data, &format!("The user {} the program in {uid}", if without { "leaves out" } else { "allows" }));
+            set.allowed_programs.retain(|a| a.uid != uid);
+            set.allowed_programs.push(Allowed { uid: uid.into(), name: m.name, without });
             self.save_settings(set)?;
         }
         Ok(())
@@ -651,7 +666,7 @@ impl App {
             let targets = library::targets(&r, &plan, game.as_deref())?;
             library::keep_own_settings(&mut plan, &targets, env.records);
             let report = compat::full(
-                &compat::Candidate { info: &s.info, plan: &plan, stage: &s.dir, targets: &targets, integrity: s.integrity },
+                &compat::Candidate { info: &s.info, plan: &plan, stage: &s.dir, targets: &targets, integrity: s.integrity, looked: Some(&s.looked) },
                 env,
             );
             let installed = env
@@ -659,7 +674,12 @@ impl App {
                 .iter()
                 .find(|x| x.info.uid == s.info.uid && runner::same_path(&x.runner_dir, &r.dir))
                 .map(|x| x.version.clone().unwrap_or_else(|| "unknown version".into()));
+            // Its installer is not needed, and a loader's tools are for mod makers: neither is worth a question.
+            let settled = s.programs || plan.framework.is_some() || self.settings().allowed_programs.iter().any(|a| a.uid == s.info.uid);
+            let base = |f: &str| f.rsplit('/').next().unwrap_or(f).to_owned();
+            let ask = if settled { vec![] } else { s.looked.files.iter().filter(|f| plan.programs.contains(&base(&f.file))).cloned().collect() };
             let review = Review {
+                ask,
                 token: token.into(),
                 info: s.info.clone(),
                 version: s.version.clone(),
@@ -695,6 +715,8 @@ pub struct Review {
     pub(crate) report: Report,
     /// Version already installed, when this is an update or reinstall.
     installed: Option<String>,
+    /// The mod's own programs, left out so far. The user has not said yet whether they may come along.
+    pub(crate) ask: Vec<Assessed>,
 }
 
 #[derive(Serialize)]
@@ -718,6 +740,7 @@ pub struct Boot {
     /// Palm was updated since the release notes were last shown.
     show_notes: bool,
     show_vodka: bool,
+    show_warnings: bool,
     /// The Windows account name, for the welcome on Home. Shown only inside the app.
     user_name: Option<String>,
     /// This palm.exe, for the command that connects an AI agent.
@@ -834,6 +857,7 @@ fn boot_now(s: &App) -> Boot {
         targets: s.targets(),
         show_notes: settings.onboarded && settings.seen_notes != env!("CARGO_PKG_VERSION"),
         show_vodka: !settings.seen_vodka,
+        show_warnings: !settings.seen_warnings,
         user_name: user_name(),
         moved: move_offer(s),
         move_done: move_done(s),
@@ -866,8 +890,8 @@ fn dismiss_notice(s: Tauri<App>) {
 }
 
 #[tauri::command(async)]
-fn allow_program(s: Tauri<App>, uid: String, path: Option<PathBuf>) -> Res<()> {
-    s.let_through(&uid, path.as_deref()).map_err(text)
+fn allow_program(s: Tauri<App>, uid: String, path: Option<PathBuf>, without: bool) -> Res<()> {
+    s.let_through(&uid, path.as_deref(), without).map_err(text)
 }
 
 #[tauri::command(async)]
@@ -902,6 +926,7 @@ fn save_settings(s: Tauri<App>, settings: Settings) -> Res<Boot> {
         new.links = old.links.clone();
         // The window may still hold the settings from before it was read.
         new.seen_vodka |= old.seen_vodka;
+        new.seen_warnings |= old.seen_warnings;
         s.put_off(&mut new, &old);
         // What happened before the yes is not sent.
         let agreed = new.crash_reports == Some(true) && old.crash_reports != Some(true);
@@ -1012,7 +1037,7 @@ async fn catalogue(s: Tauri<'_, App>, fresh: bool) -> Res<Catalogue> {
 pub(crate) async fn catalogue_now(s: &App, fresh: bool) -> Catalogue {
     let (mut mods, mut states) = gather(s, fresh).await;
     let set = s.settings();
-    let allow = |uid: &str| set.allow_programs || set.allowed_programs.iter().any(|a| a.uid == uid);
+    let allow = |uid: &str| set.allow_programs || set.allowed_programs.iter().any(|a| a.uid == uid && !a.without);
     {
         let facts = lock(&s.facts);
         mods.retain(|m| facts::verified(m, facts.get(&m.uid)) || allow(&m.uid) && facts::only_a_program(m, facts.get(&m.uid)));
@@ -1238,8 +1263,6 @@ pub(crate) async fn download_now(s: &App, uid: String, mut tag: Option<String>, 
         return Err(policy::refused(&m).unwrap_or("Palm does not support this mod.").into());
     }
     let allow = s.allows(&uid);
-    // VISE and ViceHook bring tools for mod makers. Most mods stand on them, and Palm knows both.
-    let ours = foundation::info(&uid).is_some();
     if m.beside && !allow && !s.installed(&uid).map_err(text)? {
         return Err(policy::PROGRAM.into());
     }
@@ -1320,13 +1343,6 @@ pub(crate) async fn download_now(s: &App, uid: String, mut tag: Option<String>, 
     if policy::refused_files([a.name.as_str()].into_iter()).is_some() {
         return Err("Palm does not support this mod.".into());
     }
-    if !allow && !ours && a.name.to_ascii_lowercase().ends_with(".zip")
-        && let Some(p) = crate::peek::program(&s.net, &a.url).await
-    {
-        s.say(&format!("{uid} {tag} blocked before the download: {p}"));
-        s.note_program(&uid, Some(&tag));
-        return Err(policy::PROGRAM.into());
-    }
     let id = s.downloads.add(&s.settings().download_dir, m, Some(tag), a.name, a.url, a.size, a.sha256).map_err(text)?;
     Ok(Started { id: Some(id), manual: None, site: false })
 }
@@ -1393,6 +1409,14 @@ struct Blocked {
     own: Option<PathBuf>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Stopped {
+    #[serde(flatten)]
+    b: Blocked,
+    grade: assess::Grade,
+}
+
 /// Said when a download would take a mod's files out of the game and leave only a program.
 const ONLY_PROGRAM: &str = "This download is only a program, and the version you have puts files into the game. Palm left your version as it is. Choose another file of this mod, or uninstall it first.";
 
@@ -1403,23 +1427,38 @@ const ONLY_UPDATE: &str = "This file is only an update for an older version, not
 const SWAPPED: &str = "This is not the file Windows Security blocked before: its content changed. Palm stopped. Install it again to have the new file checked.";
 
 #[tauri::command(async)]
-fn blocked(s: Tauri<App>, uid: String) -> Option<Blocked> {
+fn blocked(s: Tauri<App>, uid: String) -> Option<Stopped> {
+    let graded = |b: Blocked| Stopped { grade: assess::grade(b.threat.as_deref()), b };
     if let Some(b) = s.blocked_now(&uid) {
-        return Some(b);
+        return Some(graded(b));
     }
     // Windows removed it while it was still being written.
     let i = s.downloads.list().into_iter().find(|i| i.info.uid == uid && i.state == downloads::State::Failed && i.error.as_ref().is_some_and(|e| e.starts_with("Windows Security")))?;
     let (threat, inner) = defender::logged_soon(&i.path).unzip();
     let b = Blocked { file: i.file, inner: inner.unwrap_or_default(), threat, version: i.version, from: origin(&i.info), published: false, sha256: i.sha256, own: None };
     lock(&s.blocked).insert(uid, b.clone());
-    Some(b)
+    Some(graded(b))
+}
+
+/// Before the user is alarmed: newer definitions may no longer call the file a threat. True when there are some.
+#[tauri::command(async)]
+fn defender_update(s: Tauri<App>) -> bool {
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    let mut last = lock(&LAST);
+    if last.is_some_and(|t| t.elapsed().as_secs() < 600) {
+        return false;
+    }
+    let newer = defender::update();
+    *last = Some(std::time::Instant::now());
+    say(&s.data, &format!("Asked Windows Security for new definitions: {}", if newer { "newer ones came" } else { "nothing newer" }));
+    newer
 }
 
 /// The user read the warning and lets the blocked file through: it becomes an exclusion in Windows
 /// Security. Only the window calls this, never an agent.
 #[tauri::command(async)]
 fn allow_blocked(s: Tauri<App>, uid: String) -> Res<()> {
-    let b = s.blocked_now(&uid).ok_or("Palm no longer knows which file was blocked. Install the mod again.")?;
+    let b = s.may_let_past(&uid).map_err(text)?;
     (|| {
         let real = archive::real_name(&b.file);
         let file = b.own.clone().unwrap_or_else(|| {
@@ -1438,7 +1477,9 @@ fn allow_blocked(s: Tauri<App>, uid: String) -> Res<()> {
         places.dedup();
         defender::exclude(&places)?;
         let mut all = s.let_past();
-        all.extend(names.iter().cloned().chain([real.clone()]));
+        // The checksum too: another file under the same name is scanned again, out of the exclusion's reach.
+        // shortcut: a file Windows took while it was written has none, so that one is asked about twice.
+        all.extend(names.iter().cloned().chain([real.clone()]).chain(b.sha256.clone()));
         fsx::write_json(&s.data.join(LET_PAST), &all)?;
         say(&s.data, &format!("The user let {} [{}] through Windows Security ({})", b.file, b.inner.join(", "), b.threat.as_deref().unwrap_or("unnamed threat")));
         Ok(())
@@ -1446,7 +1487,7 @@ fn allow_blocked(s: Tauri<App>, uid: String) -> Res<()> {
     .map_err(text)
 }
 
-/// Names of downloads, and of flagged files inside them, the user let through Windows Security. Reading its exclusions takes administrator rights.
+/// Names and checksums of downloads, and names of flagged files inside them, the user let through Windows Security. Reading its exclusions takes administrator rights.
 const LET_PAST: &str = "let-past.json";
 
 fn origin(m: &ModInfo) -> String {
@@ -1468,6 +1509,13 @@ impl App {
     fn blocked_now(&self, key: &str) -> Option<Blocked> {
         let all = lock(&self.blocked);
         all.get(key).or_else(|| all.values().find(|b| b.own.as_deref() == Some(Path::new(key)))).cloned()
+    }
+
+    /// The blocked file, unless Windows knows it as malware: that one gets no exception from Palm.
+    fn may_let_past(&self, uid: &str) -> Result<Blocked> {
+        let b = self.blocked_now(uid).context("Palm no longer knows which file was blocked. Install the mod again.")?;
+        ensure!(assess::grade(b.threat.as_deref()) != assess::Grade::Confirmed, "Windows Security names this file as known malware, so Palm does not make an exception for it.");
+        Ok(b)
     }
 
     /// Unpack and check a mod. Run under `change`. A failure, and a check that found something
@@ -1536,14 +1584,28 @@ impl App {
             bail!(SWAPPED);
         }
         let real = archive::real_name(&file);
-        if let Some(threat) = defender::scan(&path) {
-            let logged = defender::logged_soon(&path);
+        let past = s.let_past();
+        let let_in = past.contains(&sha256);
+        let definitions = defender::definitions();
+        let mut seen = assess::Seen::load(&s.data);
+        let (answer, logged) = if !let_in && past.contains(&real) {
+            defender::scan_apart(&path, &s.data)?
+        } else if !let_in && seen.is_clean(&sha256, definitions.as_deref()) {
+            (defender::Answer::Nothing, None)
+        } else {
+            let answer = defender::scan(&path);
+            let logged = matches!(answer, defender::Answer::Threat(_)).then(|| defender::logged_soon(&path)).flatten();
+            (answer, logged)
+        };
+        if let defender::Answer::Threat(threat) = answer {
             let named = logged.as_ref().map(|(name, _)| name.clone()).or_else(|| threat.contains(':').then(|| threat.clone()));
+            let logged_name = named.clone();
             lock(&s.blocked).insert(info.uid.clone(), Blocked {
                 file, inner: logged.map(|(_, inner)| inner).unwrap_or_default(), threat: named, version: version.clone(), from: origin(&info),
                 sha256: Some(sha256), published: matches!(integrity, Integrity::Verified), own,
             });
-            say(&s.data, &format!("{} flagged by Windows Security: {threat}", info.name));
+            let threat = logged_name.unwrap_or(threat);
+            say(&s.data, &format!("{} flagged by Windows Security: {threat} ({:?})", info.name, assess::grade(Some(&threat))));
             if let Some(id) = &download {
                 let _ = fs::remove_file(&path);
                 s.downloads.cancel(id);
@@ -1554,6 +1616,14 @@ impl App {
             );
         }
         lock(&s.blocked).remove(&info.uid);
+        let scanned = match answer {
+            _ if let_in => security::Scanned::Let,
+            defender::Answer::Nothing => security::Scanned::Nothing,
+            _ => security::Scanned::Silent,
+        };
+        if let (security::Scanned::Nothing, Some(d)) = (scanned, definitions) {
+            seen.note_clean(&sha256, d);
+        }
         let allow = s.allows(&info.uid) || info.source == "file" && lock(&s.let_through).contains(&sha256);
         let refuse = |uid: &str, what: &str| {
             say(&s.data, &format!("{} blocked, it holds a program: {what}", info_name));
@@ -1564,6 +1634,9 @@ impl App {
             }
             anyhow::anyhow!(policy::PROGRAM)
         };
+        if policy::is_program(&file) && download.is_some() {
+            assess::mark(&path); // it may stay in the download folder, for the user to start
+        }
         if policy::is_program(&file) && !allow {
             return Err(refuse(&info.uid, &file));
         }
@@ -1573,10 +1646,11 @@ impl App {
             if info.source == "file" {
                 name_from_contents(&dir, &mut info)?;
             }
-            Ok(())
+            assess::files(&dir, &mut seen).map_err(|e| e.context(fsx::TOUCHED))
         });
+        let touched = opened.as_ref().is_err_and(|e| fsx::explain(e) == fsx::TOUCHED);
         let taken = opened.as_ref().is_err_and(|e| fsx::explain(e) == fsx::REMOVED);
-        if let Some((threat, inner)) = (taken || s.let_past().contains(&real)).then(|| defender::unpacked(&dir, taken)).flatten() {
+        if let Some((threat, inner)) = (taken || touched || s.let_past().contains(&real)).then(|| defender::unpacked(&dir, taken)).flatten() {
             let _ = fs::remove_dir_all(&dir);
             say(&s.data, &format!("{}: Windows Security blocked {} while unpacking", info.name, inner.join(", ")));
             lock(&s.blocked).insert(info.uid.clone(), Blocked {
@@ -1589,18 +1663,29 @@ impl App {
             }
             bail!(fsx::REMOVED);
         }
-        if let Err(e) = opened {
-            let _ = fs::remove_dir_all(&dir);
-            return Err(e);
-        }
-        let program = fsx::walk(&dir)?.into_iter().find(|f| policy::is_program(f));
+        let files = match opened {
+            Ok(files) => files,
+            Err(e) => {
+                let _ = fs::remove_dir_all(&dir);
+                return Err(e);
+            }
+        };
+        let all = fsx::walk(&dir)?;
+        let program = all.iter().find(|f| policy::is_program(f)).cloned();
+        all.iter().filter(|f| policy::is_program(f)).for_each(|f| assess::mark(&dir.join(f)));
+        // Without its program nothing is left for the game. Parts of it would only do harm there.
+        let only = program.is_some() && (info.beside || plan::no_mod(&dir, &all));
         if allow && info.beside && program.is_none() && !s.installed(&info.uid)? {
             let _ = fs::remove_dir_all(&dir);
             bail!(policy::KEPT);
         }
         let asset = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let looked = security::Looked { files, scanned };
+        if let Err(e) = seen.save(&s.data) {
+            say(&s.data, &format!("Could not keep what the check found: {e:#}"));
+        }
         let from_source = download.is_some(); // a file the user picked may be the wrong one
-        lock(&s.staged).insert(token.clone(), Staged { dir, info, version: version.clone(), asset, integrity, place: Place::Auto, variant: None, replace_game: None, download: download.clone(), programs: allow, own, sha256 });
+        lock(&s.staged).insert(token.clone(), Staged { dir, info, version: version.clone(), asset, integrity, place: Place::Auto, variant: None, replace_game: None, download: download.clone(), programs: allow, own, sha256, looked });
         let review = s.review(&token);
         if let Some(e) = review.as_ref().err().filter(|e| fsx::explain(e) == fsx::TOUCHED) {
             say(&s.data, &format!("{info_name}: {e:#}"));
@@ -1628,7 +1713,12 @@ impl App {
             // A loader picked from disk is known by its contents.
             let ours = foundation::info(&r.info.uid).is_some() || r.info.source == "file" && r.plan.framework.is_some();
             let nothing = r.plan.files.is_empty() && r.plan.variants.is_empty() && r.plan.game.is_empty() && r.plan.game_problem.is_none();
-            if !ours && (!allow || nothing) {
+            if !ours && !allow && !only && !nothing {
+                // Its page and the "Without programs" filter know it from now on.
+                if from_source && !r.plan.programs.is_empty() {
+                    s.note_program(&r.info.uid, r.version.as_deref());
+                }
+            } else if !ours && (!allow || nothing) {
                 s.drop_stage(&token);
                 return Err(if allow { anyhow::anyhow!(policy::KEPT) } else { refuse(&r.info.uid, p) });
             }
@@ -2692,6 +2782,13 @@ async fn palm_notes(s: Tauri<'_, App>, fresh: bool) -> Res<Vec<forge::Release>> 
 fn vodka_seen(s: Tauri<App>) -> Res<()> {
     let mut set = s.settings();
     set.seen_vodka = true;
+    s.save_settings(set).map_err(text)
+}
+
+#[tauri::command(async)]
+fn warnings_seen(s: Tauri<App>) -> Res<()> {
+    let mut set = s.settings();
+    set.seen_warnings = true;
     s.save_settings(set).map_err(text)
 }
 
@@ -4352,9 +4449,9 @@ pub fn run() {
             boot, dismiss_notice, save_settings, allow_program, find_folders, catalogue, catalogue_kept, verify_listings, releases, readme, pictures, precheck, add_link, remove_link,
             download, site_open, site_close, list_downloads, download_action, prepare, choose, discard, install, installed, still_works, uninstall_preview,
             uninstall, set_enabled, check_updates, set_keep, set_source, rename_mod, merge_mods, own_matches, link_mod, mod_files, foundations, place_check, move_file, toggle_file, toggle_vise, suspect_keep_off, adopt, adopt_base, keybindings, keys_switch, keys_in_game, keyboard, vicehook_keys, stream_deck, stream_deck_save, stream_deck_install, stream_deck_link, stream_deck_export, program_icon, backups, restore_backup,
-            purge_backups, log_tail, diagnostics, clear_cache, app_update, app_update_install, open_url, blocked, allow_blocked, open_protection_history, restart_app, reveal,
+            purge_backups, log_tail, diagnostics, clear_cache, app_update, app_update_install, open_url, blocked, allow_blocked, defender_update, open_protection_history, restart_app, reveal,
             start_game, save_list, save_now, save_restore, save_forget, mod_sets, set_action, hunt_state, hunt_action, last_crash, undo_since, last_played,
-            options_list, options_read, options_write, browser_files, palm_notes, notes_seen, vodka_seen, add_target, set_runner_test, forget_target, copy_preview, copy_mods, copy_undo, game_mods, move_preview, move_runner, move_undo, move_keep, share_saves, runner_saves, saves_missing_mods, import_saves,
+            options_list, options_read, options_write, browser_files, palm_notes, notes_seen, vodka_seen, warnings_seen, add_target, set_runner_test, forget_target, copy_preview, copy_mods, copy_undo, game_mods, move_preview, move_runner, move_undo, move_keep, share_saves, runner_saves, saves_missing_mods, import_saves,
             github_state, github_sign_in, github_sign_out, github_device_start, github_device_wait, github_device_cancel, ai_context,
             report::report_state, report::report_make, report::report_send, report::report_mail, report::report_answer, report::report_reopen, report::report_seen, report::report_retry, report::report_drop, report::report_save,
             modpacks::packs_list, modpacks::packs_mine, modpacks::pack_open, modpacks::pack_scan, modpacks::pack_publish, modpacks::pack_delete, modpacks::pack_key, modpacks::packs_here, modpacks::pack_done, modpacks::pack_forget, modpacks::stars, modpacks::stars_mine, modpacks::star
@@ -4614,7 +4711,7 @@ mod tests {
     }
 
     #[test]
-    fn a_zip_with_a_mod_and_a_program_is_blocked_but_a_loader_is_not() {
+    fn a_mod_installs_without_its_program_until_the_user_lets_it_in() {
         let t = tempfile::tempdir().unwrap();
         let (_f, exe) = crate::runner::tests::fixture();
         let s = App::open(t.path().join("data"), true, &|| Box::new(|_| {})).unwrap();
@@ -4629,9 +4726,21 @@ mod tests {
         let hook = zip("Hook.zip", &[("bin/ViceHook.dll", b"MZ"), ("bin/ViceMenu.asi", b"MZ"), ("vicerpf/vicerpf.exe", b"MZ")]);
         let plain = zip("Plain.zip", &[("plugins/Plain.asi", b"MZ")]);
         let look = |p: &Path| s.prepare_now(From::File(p.into())).map(|r| r.plan.files.len()).map_err(|e| e.to_string());
-        assert_eq!((look(&mixed), look(&only)), (Err(policy::PROGRAM.into()), Err(policy::PROGRAM.into())));
+        // Libraries beside a program alone are parts of it, not a mod.
+        let tool = zip("Kit.zip", &[("Kit/Kit.exe", b"MZ"), ("Kit/helper.dll", b"MZ")]);
+        assert_eq!((look(&mixed), look(&only), look(&tool)), (Ok(1), Err(policy::PROGRAM.into()), Err(policy::PROGRAM.into())));
         assert_eq!((look(&hook), look(&plain)), (Ok(2), Ok(1)));
-        assert_eq!(lock(&s.staged).len(), 2, "nothing of a blocked mod is left behind");
+        assert_eq!(lock(&s.staged).len(), 3, "nothing of a blocked mod is left behind");
+        // An installer alone is no reason to ask: Palm does its work.
+        let setup = s.prepare_now(From::File(zip("ES.zip", &[("mods/ES.asi", b"MZ"), ("ES-Setup.exe", b"MZ")]))).unwrap();
+        assert!(setup.ask.is_empty() && setup.report.verdict == compat::Verdict::Green && setup.plan.files.len() == 1, "{:#?}", setup.report.findings);
+        // One that may do part of the work is asked about once. The mod goes on either way, from what is unpacked.
+        let r = s.prepare_now(From::File(mixed.clone())).unwrap();
+        assert_eq!(r.ask.iter().map(|a| a.file.as_str()).collect::<Vec<_>>(), ["Radio.exe"]);
+        s.let_through("", Some(&mixed), false).unwrap();
+        let (r, _) = s.review(&r.token).unwrap();
+        assert!(r.ask.is_empty() && r.plan.files.len() == 2);
+        lock(&s.let_through).clear();
         s.save_settings(Settings { allow_programs: true, ..s.settings() }).unwrap();
         assert_eq!((look(&mixed), look(&only), look(&hook), look(&plain)), (Ok(2), Ok(1), Ok(2), Ok(1)), "with its program");
     }
@@ -4650,20 +4759,62 @@ mod tests {
         };
         let p = zip("M.zip", b"MZ1");
         let page = |n: &str| s.prepare_now(From::Page { uid: format!("github:x/{n}"), path: p.clone() }).map(|r| r.plan.files.len()).map_err(|e| e.to_string());
-        assert_eq!(page("a"), Err(policy::PROGRAM.into()));
-        s.let_through("github:x/a", None).unwrap();
-        s.let_through("github:x/a", None).unwrap();
-        assert_eq!((page("a"), page("b")), (Ok(2), Err(policy::PROGRAM.into())));
+        let asks = |n: &str| !s.prepare_now(From::Page { uid: format!("github:x/{n}"), path: p.clone() }).unwrap().ask.is_empty();
+        assert!(page("a") == Ok(1) && asks("a"));
+        s.let_through("github:x/a", None, true).unwrap();
+        assert!(page("a") == Ok(1) && !asks("a") && !s.allows("github:x/a"), "left out for good, without asking again");
+        s.let_through("github:x/a", None, false).unwrap();
+        s.let_through("github:x/a", None, false).unwrap();
+        assert_eq!((page("a"), page("b"), asks("a"), asks("b")), (Ok(2), Ok(1), false, true));
         let set = s.settings();
         assert!(!set.allow_programs && set.allowed_programs.len() == 1 && set.allowed_programs[0].name == "a");
         s.save_settings(Settings { allowed_programs: vec![], ..set }).unwrap();
-        assert_eq!(page("a"), Err(policy::PROGRAM.into()), "taken back");
+        assert_eq!(page("a"), Ok(1), "taken back");
         // A file from the PC: this one, not another with its name.
         let file = |p: &Path| s.prepare_now(From::File(p.into())).map(|r| r.plan.files.len()).map_err(|e| e.to_string());
-        s.let_through("", Some(&p)).unwrap();
+        s.let_through("", Some(&p), false).unwrap();
         assert_eq!(file(&p), Ok(2));
-        assert_eq!(file(&zip("M.zip", b"MZ2")), Err(policy::PROGRAM.into()));
+        assert_eq!(file(&zip("M.zip", b"MZ2")), Ok(1));
         assert!(s.settings().allowed_programs.is_empty());
+    }
+
+    #[test]
+    fn a_harmful_looking_file_stops_the_install_and_one_left_out_is_asked_about() {
+        let t = tempfile::tempdir().unwrap();
+        let (_f, exe) = crate::runner::tests::fixture();
+        let s = App::open(t.path().join("data"), true, &|| Box::new(|_| {})).unwrap();
+        s.save_settings(Settings { runner_exe: Some(exe), allow_programs: true, ..s.settings() }).unwrap();
+        let get = |name: &str, files: &[(&str, &[u8])]| {
+            let p = t.path().join(name);
+            crate::archive::tests::make_zip(&p, files);
+            s.prepare_now(From::File(p)).unwrap()
+        };
+        let bad = get("Bad.zip", &[("mods/Bad.asi", b"MZ \\Discord\\Local Storage\\leveldb")]);
+        assert_eq!(bad.report.verdict, compat::Verdict::Red);
+        assert!(s.install_now(&bad.token, true, &|_, _, _| {}).unwrap_err().to_string().starts_with("High risk"), "also after a yes");
+        let odd = get("Odd.zip", &[("mods/Odd.asi", b"MZ"), ("Readme.txt.bat", b"echo hi")]);
+        assert_eq!(odd.report.verdict, compat::Verdict::Yellow);
+        assert!(s.install_now(&odd.token, false, &|_, _, _| {}).is_err());
+        // An ordinary script is left out without a question.
+        let fine = get("Fine.zip", &[("mods/Fine.asi", b"MZ"), ("install.bat", b"copy a b"), ("tool.ps1", b"Copy-Item a b")]);
+        assert_eq!(fine.report.verdict, compat::Verdict::Green, "{:#?}", fine.report.findings);
+        // A program Palm installs keeps the mark that makes Windows check it.
+        let prog = get("Prog.zip", &[("mods/P.asi", b"MZ"), ("mods/P/run.exe", b"MZ")]);
+        let rec = s.install_now(&prog.token, true, &|_, _, _| {}).unwrap();
+        let run = rec.files.iter().find(|f| f.path.ends_with("run.exe")).unwrap();
+        assert!(fs::read_to_string(format!("{}:Zone.Identifier", run.path.display())).unwrap().contains("ZoneId=3"));
+    }
+
+    #[test]
+    fn known_malware_gets_no_exception_from_palm() {
+        let t = tempfile::tempdir().unwrap();
+        let s = App::open(t.path().join("data"), true, &|| Box::new(|_| {})).unwrap();
+        let ask = |threat: &str| {
+            lock(&s.blocked).insert("github:x/m".into(), Blocked { file: "M.zip".into(), inner: vec![], threat: Some(threat.into()), version: None, from: String::new(), sha256: None, published: false, own: None });
+            s.may_let_past("github:x/m").map(|b| b.file).map_err(|e| e.to_string())
+        };
+        assert!(ask("Virus:DOS/EICAR_Test_File").unwrap_err().contains("known malware"));
+        assert_eq!(ask("Trojan:Win32/Wacatac.B!ml").unwrap(), "M.zip", "a guess stays the user's decision");
     }
 
     #[test]
@@ -4726,7 +4877,7 @@ mod tests {
         fs::write(dir.join("M/bins/x.dll"), "MZ").unwrap();
         fsx::write_json(&s.data.join(LET_PAST), &["M.zip", "M/bins/x.dll", "Other/y.dll"]).unwrap();
         let info = ModInfo { uid: "github:x/m".into(), ..Default::default() };
-        lock(&s.staged).insert("1".into(), Staged { dir, info, version: Some("v1".into()), asset: "M.zip".into(), integrity: Integrity::Verified, place: Place::Auto, variant: None, replace_game: None, download: None, programs: false, own: None, sha256: "ab".into() });
+        lock(&s.staged).insert("1".into(), Staged { dir, info, version: Some("v1".into()), asset: "M.zip".into(), integrity: Integrity::Verified, place: Place::Auto, variant: None, replace_game: None, download: None, programs: false, own: None, sha256: "ab".into(), looked: security::Looked { files: vec![], scanned: security::Scanned::Nothing } });
         s.note_blocked("1", &runner::inspect(&exe, None, None).unwrap());
         let b = s.blocked_now("github:x/m").unwrap();
         assert_eq!((b.file.as_str(), b.inner, b.sha256.as_deref(), b.published), ("M.zip", vec!["M/bins/x.dll".to_string()], Some("ab"), true));

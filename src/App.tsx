@@ -27,6 +27,7 @@ import { DeckKeeper } from "./pages/StreamDeck";
 import { Finder } from "./pages/Finder";
 import { Notes } from "./pages/Notes";
 import { VodkaWarning } from "./pages/Vodka";
+import { WarningsNote } from "./pages/Warnings";
 import { CrashReports } from "./pages/CrashReports";
 import { Legal } from "./pages/Legal";
 import { Runners } from "./pages/Runners";
@@ -146,6 +147,7 @@ export function App() {
   const [notes, setNotes] = useState<"update" | "asked" | null>(null);
   const [legal, setLegal] = useState(false);
   const [vodka, setVodka] = useState(false);
+  const [word, setWord] = useState(false);
   const [updating, setUpdating] = useState(false);
   const main = useRef<HTMLElement>(null);
   // How far each screen was scrolled when a mod was opened from it, so Back lands on the same spot.
@@ -378,6 +380,7 @@ export function App() {
         if (b.settings.startupNotice) setLegal(true);
         if (b.showNotes) setNotes("update");
         setVodka(b.showVodka);
+        setWord(b.showWarnings);
         if (b.settings.startPage === "installed" || NAV.some(([id]) => id === b.settings.startPage)) setPage(b.settings.startPage as Page);
         void refreshCatalogue(false).then(() => {
           if (b.settings.refreshOnStart && b.settings.onboarded) void api.checkUpdates(false).then(setUpdates, () => {});
@@ -677,7 +680,7 @@ export function App() {
 
   const active = items.filter((i) => i.state === "active" || i.state === "queued").length;
   /** Something is in front of the window, so nothing else is asked now. */
-  const covered = vodka || legal || !!notes || inbox || suggesting || !!reporting || finding || !!ask || !!ai || updating;
+  const covered = vodka || word || legal || !!notes || inbox || suggesting || !!reporting || finding || !!ask || !!ai || updating;
   const answers = mail?.chats.reduce((all, c) => all + unread(c), 0) ?? 0;
   const count: Partial<Record<Page, number>> = { downloads: active,
     // Every update that waits: mods, mods kept at their version, and VISE or ViceHook put there by hand.
@@ -849,7 +852,15 @@ export function App() {
           }}
         />
       )}
-      {legal && !vodka && store && (
+      {word && !vodka && store && (
+        <WarningsNote
+          onClose={() => {
+            setWord(false);
+            void store.attempt(() => api.warningsSeen());
+          }}
+        />
+      )}
+      {legal && !vodka && !word && store && (
         <Legal
           onClose={(hide) => {
             setLegal(false);
@@ -857,7 +868,7 @@ export function App() {
           }}
         />
       )}
-      {notes && !legal && !vodka && store && (
+      {notes && !legal && !vodka && !word && store && (
         <Notes
           onClose={() => {
             // Shown by itself after an update: closing it means it was read.

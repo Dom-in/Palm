@@ -48,7 +48,7 @@
 - **Best compatibility checker:** before anything is installed, Palm checks the mod against your setup: files another mod already uses, the same mod loading twice, missing VISE or ViceHook, the game and loader versions the author names, shared hotkeys, mods that rival each other, and old helper programs left behind. Every point says how Palm knows it, and "nothing found" never turns into "works" without tester reports.
 - **Fast updating:** Palm checks your mods for updates when it starts. One click updates one mod or all of them, keeps your edited settings and on/off state, and can be undone. Palm updates itself too, and shows what changed.
 - **Shadder, LMB, Suspect, Vodka Continued and Tequila:** set up all of them, switch with one click, and see which one Palm is managing at the top. Each runner keeps its own mods, and "Copy mods to" another runner takes your whole setup across with a preview, backups and undo.
-- **Safe by design:** every change is backed up and journaled, so a crash or power cut never leaves a half-installed mod. Microsoft Defender checks every download first.
+- **Safe by design:** every change is backed up and journaled, so a crash or power cut never leaves a half-installed mod. Microsoft Defender checks every download first, and Palm says what it found out about each program without calling an unknown one malware or an unflagged one safe.
 
 </details>
 
@@ -242,14 +242,14 @@ How the inbox works and how to set one up is in [reports/README.md](reports/READ
 - Mods that unlock GTA+ are refused.
 - A mod that replaces the game's own `.rpf` archives is installed only after you agree. Palm copies the originals first and puts them back on uninstall. It replaces only archives your game already has, and needs free space for the copies. If a game update changed an archive meanwhile, Palm leaves the newer file alone.
 - Many mods don't state a game or loader version. Palm says so instead of guessing.
-- Mods that come with a program (`.exe` file) are blocked. When you install one, Palm asks whether to allow just that mod, and the block stays on for all others. You can also turn the block off in Settings. Palm then installs, updates and removes such programs together with their mod. A mod that is only a program gets a folder of its own, `programs`, beside the runner. Palm never starts these programs, but a mod may start its own.
+- Programs (`.exe` files) that come with mods are blocked, the mods are not. Setup programs are left out without a question, as Palm does their work. For any other program Palm shows what it is for, who signed it, what it is able to do and whether the mod seems to need it, and asks whether to install the mod with or without it. A mod that is only a program needs your yes. The block stays on for all others, and you can turn it off in Settings. Palm then installs, updates and removes such programs together with their mod. A mod that is only a program gets a folder of its own, `programs`, beside the runner. Palm never starts these programs, but a mod may start its own.
 - PortWatch has few test results for LMB, Vodka Continued and Tequila and none for Shadder, so many mods show as unknown there. What authors write is read by simple rules: an unclear sentence counts as nothing said. Shadder's crash reports are not read yet.
 - Keys set in LMB's launcher are shown but can only be changed there.
 - Palm compares hotkeys only when mods name them in a settings file. Keys fixed inside a mod's code, and two mods changing the same thing while the game runs, cannot be seen beforehand.
 - After your game changes version, Palm marks mods last used with the old one until you update them or confirm they still work.
 - Warnings read from a mod's description can be wrong, so wording alone never blocks an install.
 - GitHub allows 60 anonymous requests an hour. After that, Palm shows stored data, or finds a mod's newest full release on GitHub's website. If neither helps, it says when it can ask again. Signing in to GitHub raises the limit to 5,000.
-- Palm asks Microsoft Defender to check every download before opening it, and refuses what Defender flags, unless you allow that file. Palm then adds it to the exclusions of Windows Security, after a warning and Windows' own permission prompt. A clean result is no proof of safety. Mods run as programs with your account's access, so install only from authors you trust.
+- Palm asks Microsoft Defender to check every download before opening it, and refuses what Defender flags. When it flags one, Palm has Windows fetch its newest definitions and checks again, then says whether the file is known malware, an automatic detection or potentially unwanted software. Only for the last two can you allow that file: Palm adds it to the exclusions of Windows Security, after a warning and Windows' own permission prompt, and still has other versions of it scanned. A file with a sign of malware that no mod has a reason for, such as commands that switch off Windows Security, is not installed. Programs keep the mark of a download, so SmartScreen checks them when they are started. A clean result is no proof of safety. Mods run as programs with your account's access, so install only from authors you trust.
 
 </details>
 
@@ -332,6 +332,7 @@ src-tauri/src/
                  and facts.rs decides which listings are proven
   net.rs         cached, rate-limited requests
   defender.rs    asks Windows Security about each download
+  assess.rs      what Palm itself can tell about the files of a download
   downloads.rs   queue, pause, resume, checksums
   archive.rs     safe unpacking
   plan.rs        decides which file goes where

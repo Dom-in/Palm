@@ -1,18 +1,13 @@
-//! Looks at the list of files at the end of a ZIP on the web, so a mod that comes with a program
-//! is refused before it is downloaded. Best effort: `prepare_now` looks again at every file.
+//! Looks at the list of files at the end of a ZIP on the web, so a modpack's page can name the programs in
+//! its mods before anything is downloaded. Best effort: `prepare_now` looks again at every file.
 
 use std::time::Duration;
 
-use crate::{net::Net, policy};
+use crate::net::Net;
 
 /// Holds the end record and, for most mods, the whole list.
 const TAIL: u64 = 128 << 10;
 const MOST: u32 = 8 << 20;
-
-/// The first program in the archive. `None` also when the server or the archive does not say.
-pub async fn program(net: &Net, url: &str) -> Option<String> {
-    files(net, url).await?.into_iter().map(|(f, _)| f).find(|f| policy::is_program(f))
-}
 
 /// Every file in the archive with its unpacked size. `None` when the server or the archive does not say.
 pub async fn files(net: &Net, url: &str) -> Option<Vec<(String, u64)>> {
@@ -80,6 +75,7 @@ fn names(mut list: &[u8]) -> Option<Vec<(String, u64)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::policy;
 
     #[test]
     fn a_program_shows_in_the_list_of_a_zip() {
@@ -119,7 +115,7 @@ mod tests {
             let all = crate::sources::forge::releases(&net, &m, false).await.unwrap();
             let (_, a) = crate::sources::forge::best(&all).unwrap();
             let at = std::time::Instant::now();
-            println!("@@ {repo} {} {} MB -> {:?} in {:.1} s", a.name, a.size >> 20, program(&net, &a.url).await, at.elapsed().as_secs_f32());
+            println!("@@ {repo} {} {} MB -> {:?} in {:.1} s", a.name, a.size >> 20, files(&net, &a.url).await.and_then(|all| all.into_iter().map(|(f, _)| f).find(|f| policy::is_program(f))), at.elapsed().as_secs_f32());
         }
     }
 }

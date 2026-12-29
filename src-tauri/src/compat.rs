@@ -417,6 +417,8 @@ pub struct Candidate<'a> {
     pub stage: &'a Path,
     pub targets: &'a [PathBuf],
     pub integrity: Integrity,
+    /// What Windows Security and Palm's own look said about the download. `None` in tests of other checks.
+    pub looked: Option<&'a security::Looked>,
 }
 
 /// The full check, run on the extracted files right before every install.
@@ -1050,7 +1052,7 @@ mod tests {
         let targets = library::targets(&r, &plan, None).unwrap();
         let found = runner::scan(&r);
         full(
-            &Candidate { info: &info, plan: &plan, stage: &stage, targets: &targets, integrity: Integrity::Verified },
+            &Candidate { info: &info, plan: &plan, stage: &stage, targets: &targets, integrity: Integrity::Verified, looked: None },
             &Env::new(Some(&r), build, &[], &found),
         )
     }
@@ -1081,7 +1083,7 @@ mod tests {
         let targets = library::targets(&r, &plan, None).unwrap();
         let info = ModInfo { uid: "t:a".into(), ..Default::default() };
         let look = |r: &Runner, plan: &Plan, records: &[Record]| {
-            full(&Candidate { info: &info, plan, stage: &stage, targets: &targets, integrity: Integrity::Verified }, &Env::new(Some(r), None, records, &[]))
+            full(&Candidate { info: &info, plan, stage: &stage, targets: &targets, integrity: Integrity::Verified, looked: None }, &Env::new(Some(r), None, records, &[]))
         };
         assert!(!look(&r, &plan, &[]).findings.iter().any(|f| f.title.contains("ScriptHook")));
         plan.needs.scripthook = true;
@@ -1279,7 +1281,7 @@ mod tests {
         let targets = library::targets(&r, &plan, None).unwrap();
         let info = recs[0].info.clone();
         let run = |recs: &[Record]| {
-            full(&Candidate { info: &info, plan: &plan, stage: &stage, targets: &targets, integrity: Integrity::Verified }, &Env::new(Some(&r), None, recs, &[]))
+            full(&Candidate { info: &info, plan: &plan, stage: &stage, targets: &targets, integrity: Integrity::Verified, looked: None }, &Env::new(Some(&r), None, recs, &[]))
         };
         assert!(has(&run(&recs), Level::Warn, "Replaces your changed files"));
         recs[0].files[0].sha256 = fsx::sha256_file(&recs[0].files[0].path).unwrap();
@@ -1490,6 +1492,7 @@ mod tests {
                 continue;
             }
             let info = records.iter().find(|r| r.asset == name).map(|r| r.info.clone()).unwrap_or_default();
+            let looked = security::Looked { files: crate::assess::files(&stage, &mut Default::default()).unwrap(), scanned: security::Scanned::Nothing };
             for exe in var("PALM_RUNNERS").split(';') {
                 let r = runner::inspect(Path::new(exe), None, None).unwrap();
                 // Both as the update of a known mod and as one Palm has no record of, put there by hand.
@@ -1499,7 +1502,7 @@ mod tests {
                     let targets = library::targets(&r, &plan, None).unwrap();
                     let found = runner::scan(&r);
                     let report = full(
-                        &Candidate { info: &info, plan: &plan, stage: &stage, targets: &targets, integrity: Integrity::Verified },
+                        &Candidate { info: &info, plan: &plan, stage: &stage, targets: &targets, integrity: Integrity::Verified, looked: Some(&looked) },
                         &Env::new(Some(&r), Some("1.0.2.1"), &recs, &found),
                     );
                     let asks: Vec<_> = report.findings.iter().filter(|f| f.level >= Level::Warn).map(|f| format!("{:?} {}", f.level, f.title)).collect();

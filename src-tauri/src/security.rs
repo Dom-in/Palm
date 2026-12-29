@@ -8,12 +8,59 @@
 use std::path::Path;
 
 use crate::{
+    assess::{Assessed, Class},
     compat::{Basis, Candidate, Env, Finding, Integrity, Level, Report},
     plan::Root,
     policy,
     runner::{Runner, same_path},
     sources::{self, ModInfo},
 };
+
+/// What Windows Security said about a download.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scanned {
+    Nothing,
+    /// It gave no answer.
+    Silent,
+    /// The user made this very file an exception.
+    Let,
+}
+
+pub struct Looked {
+    pub files: Vec<Assessed>,
+    pub scanned: Scanned,
+}
+
+fn looked(l: &Looked, placed: &dyn Fn(&str) -> bool, out: &mut Report) {
+    let mut clear = true;
+    for sign in l.files.iter().flat_map(|f| &f.signs).collect::<std::collections::BTreeSet<_>>() {
+        let (comes, stays): (Vec<_>, Vec<_>) = l.files.iter().filter(|f| f.signs.contains(sign)).map(|f| f.file.clone()).partition(|f| placed(f));
+        clear = false;
+        if !comes.is_empty() {
+            let f = add(out, Level::Block, Basis::Checked, "High risk: a file looks harmful", sign);
+            f.files = comes;
+            f.risk("It could steal passwords, delete your files or take over your PC.").advice("Do not install it. If you trust the author, ask them why the file does this.");
+        }
+        if !stays.is_empty() {
+            let f = add(out, Level::Warn, Basis::Checked, "High risk: the download holds a suspicious file", sign);
+            f.files = stays;
+            f.risk("Palm does not install this file, but it says something about the whole download.").advice("Never open it yourself. Install the mod only if you trust its author.");
+        }
+    }
+    debug_assert!(clear || l.files.iter().any(|f| f.class == Class::High));
+    match l.scanned {
+        Scanned::Nothing if clear => {
+            add(out, Level::Pass, Basis::Checked, "No known issues", "Windows Security and Palm found no known sign of harm in it. That is no proof that it is safe.");
+        }
+        Scanned::Nothing => {}
+        Scanned::Silent => {
+            add(out, Level::Unknown, Basis::None, "Windows Security gave no answer", "Microsoft Defender is off, or another antivirus is in its place. That one guards your files by itself, but Palm cannot see what it says.");
+        }
+        Scanned::Let => {
+            add(out, Level::Unknown, Basis::None, "You let this file through Windows Security", "It was detected as a threat, and you made an exception for it.");
+        }
+    }
+}
 
 fn add<'a>(out: &'a mut Report, level: Level, basis: Basis, title: &str, detail: &str) -> &'a mut Finding {
     let f = out.add(level, basis, title, detail);
@@ -40,6 +87,9 @@ pub fn check(c: &Candidate, r: &Runner, env: &Env, out: &mut Report) {
         out.add(Level::Block, Basis::Checked, "Palm does not install this kind of mod", why);
     }
     unreviewed(c.info, out);
+    if let Some(l) = c.looked {
+        looked(l, &|f| plan.files.iter().any(|p| p.src == f), out);
+    }
     match c.integrity {
         Integrity::Verified => {
             add(out, Level::Pass, Basis::Checked, "Download is intact", "It matches the SHA-256 published with the release. That proves it is complete, not that it is safe.");
@@ -91,7 +141,7 @@ mod tests {
     fn run(r: &Runner, stage: &Path, info: &ModInfo) -> Report {
         let plan = plan::build(stage, r, None, Place::Auto, None).unwrap();
         let targets = library::targets(r, &plan, None).unwrap();
-        compat::full(&Candidate { info, plan: &plan, stage, targets: &targets, integrity: Integrity::NoChecksum }, &Env::new(Some(r), None, &[], &[]))
+        compat::full(&Candidate { info, plan: &plan, stage, targets: &targets, integrity: Integrity::NoChecksum, looked: None }, &Env::new(Some(r), None, &[], &[]))
     }
 
     #[test]
@@ -107,7 +157,7 @@ mod tests {
         let c = |plan: &plan::Plan, to: &[std::path::PathBuf], r: &Runner| {
             let mut out = Report::default();
             let info = ModInfo { source: "gta6mods".into(), ..Default::default() };
-            check(&Candidate { info: &info, plan, stage: &stage, targets: to, integrity: Integrity::Verified }, r, &Env::new(Some(r), None, &[], &[]), &mut out);
+            check(&Candidate { info: &info, plan, stage: &stage, targets: to, integrity: Integrity::Verified, looked: None }, r, &Env::new(Some(r), None, &[], &[]), &mut out);
             out.findings.iter().any(|f| f.security && f.level == Level::Block && f.title == "Would replace part of the runner")
         };
         let file = plan::PlannedFile { src: "engine.dat".into(), root: Root::Runner, rel: "engine.dat".into(), size: 6, slot: None, keep_existing: false };

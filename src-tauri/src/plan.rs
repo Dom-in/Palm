@@ -360,12 +360,12 @@ fn push(stage: &Path, plan: &mut Plan, src: &str, root: Root, rel: String, slot:
 const SETUP: &str = "A setup program. Palm puts the mod's files in place itself, so it is not needed.";
 
 /// Installers go by any name with one of these in it, such as ExtendedShops-Setup-1.2.1.exe.
-fn is_setup(f: &str) -> bool {
+pub(crate) fn is_setup(f: &str) -> bool {
     is_program(f) && ["setup", "install", "unins", "redist", "dotnet"].iter().any(|p| base(f).contains(p))
 }
 
 /// Nothing in here is for the game: the download is a program with what it needs.
-fn no_mod(stage: &Path, files: &[String]) -> bool {
+pub(crate) fn no_mod(stage: &Path, files: &[String]) -> bool {
     !files.iter().filter(|f| !in_side_dir(f)).any(|f| match ext(f).as_str() {
         "asi" | "luau" | "rpf" | "meta" => true,
         // A program brings libraries too. One for the game lies in a loader's folder or names a loader.

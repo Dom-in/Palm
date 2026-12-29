@@ -357,6 +357,8 @@ pub struct Found {
     place: &'static str,
     /// The mod author's own words about it.
     said: Option<String>,
+    /// Only the mod's installer. Palm puts the files in place itself, so it never reaches the user.
+    left_out: bool,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -386,7 +388,7 @@ fn base(f: &str) -> &str {
     f.rsplit(['/', '\\']).next().unwrap_or(f)
 }
 
-fn kind(file: &str) -> &'static str {
+pub(crate) fn kind(file: &str) -> &'static str {
     let n = base(file).to_ascii_lowercase();
     let has = |w: &[&str]| w.iter().any(|x| n.contains(x));
     if has(&["redist", "dotnet", "directx", "dxsetup", "webview2"]) {
@@ -408,13 +410,19 @@ fn kind(file: &str) -> &'static str {
 
 const HIDES: &str = "Its name hides what kind of file it is. That is a common trick of harmful files.";
 
-/// Files that are unexpected in a mod. By name only: nothing is downloaded yet.
-fn odd(file: &str) -> Option<&'static str> {
+/// Does the name pretend to be another kind of file?
+pub(crate) fn disguised(file: &str) -> bool {
     static DISGUISED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\.(?:txt|pdf|docx?|xlsx?|png|jpe?g|gif|mp[34]|zip|rar|asi|dll|ini|json|luau?)[\s_]*\.(?:exe|scr|com|pif|msi|bat|cmd|lnk)$|\s{3,}\.\w+$").unwrap());
     let n = base(file).to_ascii_lowercase();
-    if DISGUISED.is_match(&n) || n.chars().any(|c| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')) {
+    DISGUISED.is_match(&n) || n.chars().any(|c| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+}
+
+/// Files that are unexpected in a mod. By name only: nothing is downloaded yet.
+fn odd(file: &str) -> Option<&'static str> {
+    if disguised(file) {
         return Some(HIDES);
     }
+    let n = base(file).to_ascii_lowercase();
     match n.rsplit_once('.').map(|(_, e)| e).unwrap_or_default() {
         "bat" | "cmd" | "ps1" | "vbs" | "vbe" | "jse" | "wsf" | "hta" | "reg" | "lnk" | "jar" => Some("A script or shortcut Windows can run. Mods rarely need one. Do not open it."),
         "sys" | "cpl" | "ocx" => Some("A part for Windows itself. A game mod has no need for it."),
@@ -424,7 +432,7 @@ fn odd(file: &str) -> Option<&'static str> {
     }
 }
 
-fn place(file: &str, all: &[(String, u64)]) -> &'static str {
+pub(crate) fn place(file: &str, all: &[(String, u64)]) -> &'static str {
     let mod_file = |f: &str| [".asi", ".luau", ".rpf", ".dll"].iter().any(|e| f.to_ascii_lowercase().ends_with(e));
     if !all.iter().any(|(f, _)| mod_file(f)) {
         "alone"
@@ -436,18 +444,32 @@ fn place(file: &str, all: &[(String, u64)]) -> &'static str {
 }
 
 /// The first line of the author's description that names the program.
-fn said(readme: &str, file: &str) -> Option<String> {
+pub(crate) fn said(readme: &str, file: &str) -> Option<String> {
     static MARKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!?\[([^\]]*)\]\([^)]*\)|<[^>]*>|[*`#>|]+").unwrap());
     let name = base(file).to_lowercase();
     readme.lines().find(|l| l.to_lowercase().contains(&name)).map(|l| MARKS.replace_all(l, "$1").trim().trim_start_matches("- ").chars().take(260).collect::<String>()).filter(|t: &String| t.chars().count() > name.chars().count() + 8)
 }
 
 fn sorted(files: &[(String, u64)], readme: &str) -> (Vec<Found>, Vec<Odd>) {
-    let programs: Vec<Found> = files.iter().filter(|(f, _)| policy::is_program(f)).map(|(f, size)| Found { file: f.clone(), size: *size, kind: kind(f), place: place(f, files), said: said(readme, f) }).collect();
+    let programs: Vec<Found> = files.iter().filter(|(f, _)| policy::is_program(f)).map(|(f, size)| Found { file: f.clone(), size: *size, kind: kind(f), place: place(f, files), said: said(readme, f), left_out: plan::is_setup(f) && place(f, files) != "alone" && !disguised(f) }).collect();
     // An allowed program brings the files around it along, scripts too.
-    let alone = programs.is_empty();
+    let alone = programs.iter().all(|p| p.left_out);
     let odd = files.iter().filter_map(|(f, _)| odd(f).map(|why| Odd { file: f.clone(), why, left_out: alone && why != HIDES && plan::left_out(f) })).collect();
     (programs, odd)
+}
+
+/// The names in a ZIP. A file with a published checksum is only asked for once: a pack's new version brings
+/// the same files for the mods it did not change.
+async fn listed(s: &App, url: &str, sha256: Option<&str>) -> Option<Vec<(String, u64)>> {
+    static KNOWN: std::sync::Mutex<std::collections::BTreeMap<String, Vec<(String, u64)>>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    if let Some(files) = sha256.and_then(|h| app::lock(&KNOWN).get(h).cloned()) {
+        return Some(files);
+    }
+    let files = peek::files(&s.net, url).await?;
+    if let Some(h) = sha256 {
+        app::lock(&KNOWN).insert(h.into(), files.clone());
+    }
+    Some(files)
 }
 
 /// Look into the very file Palm would download for this mod, without downloading it.
@@ -482,7 +504,7 @@ async fn scan(s: &App, uid: &str, version: Option<&str>) -> Result<Scan> {
     };
     let mut out = Scan { state: "clean", version: Some(r.tag.clone()), size: a.size, sha256: a.sha256.clone(), allowed, ..Default::default() };
     let files = match a.name.to_ascii_lowercase().rsplit_once('.').map(|(_, e)| e.to_owned()).unwrap_or_default().as_str() {
-        "zip" => peek::files(&s.net, &a.url).await,
+        "zip" => listed(s, &a.url, a.sha256.as_deref()).await,
         "rar" | "7z" => {
             (out.state, out.why) = ("later", Some("Before the download, Palm can only look into ZIP files.".into()));
             return Ok(out);
@@ -760,6 +782,9 @@ mod tests {
         let plain: Vec<(String, u64)> = ["mods/a.asi", "Install.cmd", "mods/a/xinput1_4.dll", "notes.txt.bat", "more.zip"].iter().map(|f| ((*f).into(), 9)).collect();
         assert_eq!(sorted(&plain, "").1.iter().map(|o| (o.file.as_str(), o.left_out)).collect::<Vec<_>>(), [("Install.cmd", true), ("mods/a/xinput1_4.dll", true), ("notes.txt.bat", false), ("more.zip", false)]);
         assert_eq!(sorted(&[("Tool.exe".into(), 1)], "").0[0].place, "alone");
+        // Only an installer beside a mod needs no decision: not one that is the whole download or hides its kind.
+        let out = |all: &[&str]| sorted(&all.iter().map(|f| ((*f).into(), 9)).collect::<Vec<_>>(), "").0.iter().map(|p| p.left_out).collect::<Vec<_>>();
+        assert_eq!((out(&["mods/a.asi", "A-Setup-1.2.exe", "a/tool.exe"]), out(&["Setup.exe"]), out(&["mods/a.asi", "setup.txt.exe"])), (vec![true, false], vec![false], vec![false]));
         assert!(sorted(&[("mods/a.asi".into(), 1), ("mods/a.ini".into(), 1)], "").1.is_empty());
     }
 

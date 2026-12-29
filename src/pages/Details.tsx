@@ -230,7 +230,7 @@ export function Details({ uid, near, onBack }: { uid: string; near: string[] | n
             <Lists mod={mod} />
           </div>
           {(mod.beside || mod.program) && !here && !set.allowPrograms && !set.allowedPrograms.some((a) => a.uid === mod.uid) && (
-            <p className="soft">{t("This mod comes with a program (.exe). Palm blocks those, because a program can harm your PC. When you install it, Palm asks whether to allow just this mod.")}</p>
+            <p className="soft">{t("This mod comes with a program (.exe). A program can harm your PC, so Palm asks before it installs one.")}</p>
           )}
           {report && !mod.beside && (
             <p className={`health ${report.verdict} ${verdictLook(report)}`}>

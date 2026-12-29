@@ -11,21 +11,77 @@ const NO_WINDOW: u32 = 0x0800_0000;
 /// The names of the threats, and the flagged files inside an archive or a folder by their path in there.
 pub type Logged = (String, Vec<String>);
 
-/// The threat's name if Microsoft Defender flags the file. `None` is no proof of safety:
-/// Defender may be off or replaced by another antivirus, which then guards the files itself.
-pub fn scan(file: &Path) -> Option<String> {
+/// What Defender said about a file. Neither answer without a threat is proof of safety.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Answer {
+    Threat(String),
+    Nothing,
+    /// Defender is off, or replaced by another antivirus, which then guards the files itself.
+    Silent,
+}
+
+pub fn scan(file: &Path) -> Answer {
     let stamp = || file.metadata().ok().map(|m| (m.len(), m.modified().ok()));
     let before = stamp();
-    let (code, report) = ask(file)?;
-    verdict(code, &report, before == stamp())
+    let Some((code, report)) = ask(file) else { return Answer::Silent };
+    match verdict(code, &report, before == stamp()) {
+        Some(threat) => Answer::Threat(threat),
+        None if code == Some(0) => Answer::Nothing,
+        None => Answer::Silent,
+    }
+}
+
+/// Scans a copy under a name of its own, where no exclusion reaches. An exclusion goes by the file's name, so
+/// it would also cover another file that comes under the same one.
+pub fn scan_apart(file: &Path, data: &Path) -> Result<(Answer, Option<Logged>)> {
+    let dir = data.join("scan").join(chrono::Utc::now().timestamp_micros().to_string());
+    std::fs::create_dir_all(&dir)?;
+    let copy = dir.join("check.bin");
+    let got = match std::fs::copy(file, &copy) {
+        Ok(_) => {
+            let answer = scan(&copy);
+            let logged = matches!(answer, Answer::Threat(_)).then(|| logged_soon(&copy)).flatten();
+            Ok((answer, logged))
+        }
+        // Windows closes a file it takes for a threat before anyone can read it.
+        Err(e) if e.raw_os_error() == Some(225) => Ok((Answer::Threat("a threat".into()), logged_soon(&copy))),
+        Err(e) => Err(e).context("Copying the file for Windows Security"),
+    };
+    let _ = std::fs::remove_dir_all(&dir);
+    got
+}
+
+/// The version of Defender's definitions. `None` when it has none.
+pub fn definitions() -> Option<String> {
+    use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (key, name) = (wide(r"SOFTWARE\Microsoft\Windows Defender\Signature Updates"), wide("AVSignatureVersion"));
+    let mut buf = [0u16; 64];
+    let mut len = size_of_val(&buf) as u32;
+    // SAFETY: both names end in NUL, and `len` is the size of `buf` in bytes.
+    let ok = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut len) } == 0;
+    ok.then(|| String::from_utf16_lossy(&buf).trim_end_matches('\0').to_string()).filter(|v| !v.is_empty())
+}
+
+/// Has Defender fetch its newest definitions, as Windows does by itself a few times a day. Microsoft withdraws
+/// false alarms that way. True when they are newer than before. Needs no administrator rights.
+pub fn update() -> bool {
+    let before = definitions();
+    let Some(tool) = tool() else { return false };
+    let _ = Command::new(tool).arg("-SignatureUpdate").creation_flags(NO_WINDOW).output();
+    let now = definitions();
+    now.is_some() && now != before
+}
+
+fn tool() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("ProgramFiles")?).join(r"Windows Defender\MpCmdRun.exe"))
 }
 
 /// Has Defender look at a file or a folder: its exit code and its words.
 fn ask(what: &Path) -> Option<(Option<i32>, String)> {
-    let tool = PathBuf::from(std::env::var_os("ProgramFiles")?).join(r"Windows Defender\MpCmdRun.exe");
     // Without -DisableRemediation: with it Defender ignores the user's exclusions and lists nothing
     // in Protection history, so there was nothing the user could allow.
-    let out = Command::new(tool).args(["-Scan", "-ScanType", "3", "-File"]).arg(what).creation_flags(NO_WINDOW).output().ok()?;
+    let out = Command::new(tool()?).args(["-Scan", "-ScanType", "3", "-File"]).arg(what).creation_flags(NO_WINDOW).output().ok()?;
     Some((out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned()))
 }
 

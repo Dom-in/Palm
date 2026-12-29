@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, Cpu, Globe, Layers, Loader2, Plus, Replace, Search, Send, ShieldCheck, Trash2, TriangleAlert, Wrench } from "lucide-react";
 import { api, type ModInfo, type PackDraft, type PackMod, type Scan } from "../api";
-import { INTENSITY, PACK_RUNNERS } from "../packs";
+import { INTENSITY, PACK_RUNNERS, toDecide } from "../packs";
 import { Art, Button, Empty, Modal, useStore } from "../ui";
 import { en, t, tn, tr } from "../i18n";
 
@@ -88,7 +88,7 @@ export function PackEditor({ id, onBack, onDone }: { /** Null: a new one. */ id:
     );
 
   const first = !id && known === "";
-  const programs = w.mods.filter((m) => scans[m.uid]?.programs.length);
+  const programs = w.mods.filter((m) => toDecide(scans[m.uid]).length);
   const gone = w.mods.filter((m) => scans[m.uid]?.state === "gone");
   const checking = w.mods.some((m) => !scans[m.uid]);
   const why = (m: PackMod, file: string) => m.programs.find((p) => p.file === file)?.why ?? "";
@@ -108,7 +108,7 @@ export function PackEditor({ id, onBack, onDone }: { /** Null: a new one. */ id:
     [
       checking && t("Palm is still checking the mods"),
       gone.length > 0 && t("Others cannot get these versions: {list}. Choose another version or remove them.", { list: gone.map((m) => m.name).join(", ") }),
-      ...programs.filter((m) => scans[m.uid]!.programs.some((p) => !why(m, p.file).trim())).map((m) => t("Say why {name} comes with a program", { name: m.name })),
+      ...programs.filter((m) => toDecide(scans[m.uid]).some((p) => !why(m, p.file).trim())).map((m) => t("Say why {name} comes with a program", { name: m.name })),
     ],
   ].map((l) => l.filter((x): x is string => !!x));
   const missing = lacks[step]!;
@@ -120,7 +120,7 @@ export function PackEditor({ id, onBack, onDone }: { /** Null: a new one. */ id:
       const mods = w.mods.map((m) => {
         const scan = scans[m.uid];
         // The tag its source uses, so that everyone gets exactly this file.
-        return { ...m, version: m.version && (scan?.version ?? m.version), programs: scan?.programs.map((p) => ({ file: p.file, why: why(m, p.file).trim() })) ?? [] };
+        return { ...m, version: m.version && (scan?.version ?? m.version), programs: toDecide(scan).map((p) => ({ file: p.file, why: why(m, p.file).trim() })) };
       });
       const { creator, note, base, ...pack } = w;
       done = (await api.packPublish({ ...pack, mods }, creator.trim(), id, base, note)).id;
@@ -337,15 +337,15 @@ export function PackEditor({ id, onBack, onDone }: { /** Null: a new one. */ id:
               {w.mods.map((m) => {
                 const x = scans[m.uid];
                 return (
-                  <li key={m.uid} className={x?.programs.length ? "tall" : ""}>
-                    {!x ? <Loader2 size={16} className="spin" aria-label={t("Checking")} /> : x.state === "clean" ? <ShieldCheck size={16} className="ok-text" aria-hidden /> : <TriangleAlert size={16} className="warn-text" aria-hidden />}
+                  <li key={m.uid} className={toDecide(x).length ? "tall" : ""}>
+                    {!x ? <Loader2 size={16} className="spin" aria-label={t("Checking")} /> : x.state === "clean" || x.state === "programs" && !toDecide(x).length ? <ShieldCheck size={16} className="ok-text" aria-hidden /> : <TriangleAlert size={16} className="warn-text" aria-hidden />}
                     <div>
                       <b>{m.name}</b>
                       <small>
                         {m.version ? (x?.version ?? m.version) : t("Always the newest")}
                         {x && ` · ${x.state === "clean" ? t("No program found") : x.state === "programs" ? t("Comes with a program: {list}", { list: x.programs.map((p) => p.file).join(", ") }) : x.state === "gone" ? t("This version is no longer offered") : x.state === "failed" ? tr(x.why) : t("Can only be checked once downloaded")}`}
                       </small>
-                      {x?.programs.map(({ file }) => (
+                      {toDecide(x).map(({ file }) => (
                         <label key={file} className="field">
                           {t("What is {file} for, and does the mod need it?", { file: file.split("/").pop()! })}
                           <input maxLength={300} value={why(m, file)} onChange={(e) => set({ mods: w.mods.map((y) => (y === m ? { ...y, programs: [...y.programs.filter((p) => p.file !== file), { file, why: e.target.value }] } : y)) })} />

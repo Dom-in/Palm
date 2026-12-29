@@ -77,6 +77,13 @@ const HELP: { id: string; name: string; icon: ReactNode; list: Entry[] }[] = [
         a: en("Palm downloads the file that fits your runner, compares it with its checksum where one is published, has Microsoft Defender check it, looks for conflicts and puts the files in place. It stops only for a conflict, a missing loader or mod, a choice between versions, or a security question."),
       },
       {
+        id: "program",
+        q: en("A mod comes with a program (.exe). What does Palm do?"),
+        a: en("A program is not malware just because it is one. Palm installs the mod's own files, leaves setup programs out because it does their work, and asks about any other program: what it is for, who signed it, what it is able to do and whether the mod seems to need it. You choose the mod with or without it. Palm never starts a program by itself, and Windows checks a program from a download when you start it."),
+        note: en("Nothing found is no proof that a file is safe."),
+        go: [[en("Behaviour"), "settings", "behaviour"]],
+      },
+      {
         id: "manual",
         q: en("Why do I sometimes have to press Download myself?"),
         a: en("Some sites let people download, but not programs, and Palm respects that. If the mod's page names its own GitHub repository, Palm downloads from there instead."),
@@ -341,11 +348,11 @@ const HELP: { id: string; name: string; icon: ReactNode; list: Entry[] }[] = [
       {
         id: "defender",
         q: en("Windows Security removed a mod. What now?"),
-        a: en("Microsoft Defender found a threat in the file, so Palm stopped. It can be a false alarm, but Palm cannot tell. A window shows which file it was and helps you look into it."),
+        a: en("Microsoft Defender found a threat in the file, so Palm stopped. Palm first asks Windows for its newest definitions and has the file checked again. If it is still blocked, a window shows which file it was, and whether it is known malware or only an automatic detection. Mods change a running game, which resembles malware, so automatic detections can be false alarms. Palm cannot tell."),
         steps: [
           en("Press Check on VirusTotal to see what other antivirus programs say about the file."),
           en("Only if you trust the author: press Open Protection history, find the file, and choose Actions, Allow on device. Back in Palm, the install tries again by itself."),
-          en("Or press Allow through security? in that window. Palm then adds the file to the exclusions of Windows Security after a warning."),
+          en("Or press Allow through security? in that window. Palm then adds the file to the exclusions of Windows Security after a warning. It does not offer this for known malware."),
           en("Ask the mod's author about it, and leave the mod out if you are unsure."),
         ],
         note: en("Allow a file only if you trust its author. It runs with full access to your PC."),

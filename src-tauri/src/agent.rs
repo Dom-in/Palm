@@ -445,6 +445,7 @@ async fn install(s: &App, a: Value) -> Result<Value> {
         let rec = s.install_now(&review.token, accept, &|_, _, _| {})?;
         Ok(json!({
             "installed": true, "uid": rec.info.uid, "name": rec.info.name, "version": rec.version, "files": rec.files.len(),
+            "programsLeftOut": review.ask.iter().map(|p| &p.file).collect::<Vec<_>>(),
             "undo": "Palm backed up every file it replaced. Uninstall puts them back; Settings, Backups can undo this change.",
         }))
     })();

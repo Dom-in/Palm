@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Ban, Download, ExternalLink, Loader2, RefreshCw, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
-import { api, pickMod, size, VICEHOOK, type Blocked, type NewFile, type Place, type Review, type SiteNews, type Word } from "../api";
+import { api, pickMod, size, VICEHOOK, type Assessed, type Blocked, type NewFile, type Place, type Review, type SiteNews, type Word } from "../api";
 import type { Ask } from "../install";
 import { Button, Findings, Modal, Run, useStore } from "../ui";
-import { t, tn, tr } from "../i18n";
+import { KIND, PLACE } from "../packs";
+import { en, t, tn, tr } from "../i18n";
 
 const OVERLAP = ["Another mod uses the same files", "Would replace part of the runner"];
 const CHOOSE = "Choose a version";
@@ -17,16 +18,105 @@ const onlyMenus = (r: Review) => {
 
 export function AskDialog({ ask }: { ask: Ask }) {
   if (ask.blocked) return <Stopped key={ask.uid} ask={ask} b={ask.blocked} />;
-  if (ask.program) return <Program key={ask.uid} ask={ask} file={!!ask.program.path} />;
+  if (ask.program) return <Program key={ask.uid} ask={ask} file={!!ask.program.path} list={ask.program.list} />;
   if (ask.word) return <Doubt ask={ask} word={ask.word} />;
   return ask.review ? <Problem ask={ask} first={ask.review} /> : <ByHand key={ask.uid} ask={ask} />;
 }
 
-/** The mod holds a program and programs are blocked. The user may let this one through. */
-function Program({ ask, file }: { ask: Ask; file: boolean }) {
+const CLASS: Record<Assessed["class"], { name: string; look: string }> = {
+  high: { name: en("High risk"), look: "bad-text" },
+  unverified: { name: en("Unverified file"), look: "warn-text" },
+  expected: { name: en("Expected program"), look: "" },
+};
+
+/** What Palm found out about one program, and whose word it is. */
+function About({ p }: { p: Assessed }) {
+  const s = useStore();
+  const { name, look } = CLASS[p.class];
+  return (
+    <div className="pack-prog">
+      <p>
+        <code className="path">{p.file}</code> <small>{size(p.size)}</small> <b className={look}>{t(name)}</b>
+      </p>
+      <dl className="facts">
+        {p.signs.length > 0 && (
+          <div>
+            <dt>{t("What is wrong")}</dt>
+            <dd>{p.signs.map((x) => tr(x)).join(" ")}</dd>
+          </div>
+        )}
+        <div>
+          <dt>{t("What it is for")}</dt>
+          <dd>
+            {p.said ? t("The mod's author says: “{why}”", { why: p.said }) : t(KIND[p.kind])} {t("Palm cannot verify this.")}
+          </dd>
+        </div>
+        <div>
+          <dt>{t("Is it needed?")}</dt>
+          <dd>{t(PLACE[p.place])}</dd>
+        </div>
+        <div>
+          <dt>{t("Signed by")}</dt>
+          <dd>{p.signer ? t("{name}. Windows accepts the signature, which proves who made it, not that it is safe.", { name: p.signer }) : t("Nobody. That is common for small tools and says nothing bad about it, but nobody vouches for it either.")}</dd>
+        </div>
+        <div>
+          <dt>{t("It is able to")}</dt>
+          <dd>{p.can.length ? t("{list}. Many harmless programs can do this too.", { list: p.can.map((x) => tr(x)).join(", ") }) : t("Palm found nothing notable. That is no proof that it is safe.")}</dd>
+        </div>
+      </dl>
+      <Button kind="quiet" icon={<ExternalLink size={14} />} title={t("What other antivirus programs say about this file. Only its checksum is sent.")} onClick={() => void s.attempt(() => api.openUrl(`https://www.virustotal.com/gui/file/${p.sha256}`))}>
+        {t("Antivirus results")}
+      </Button>
+    </div>
+  );
+}
+
+/** The mod holds a program and programs are blocked. The user may let this one through, or take the mod without it. */
+function Program({ ask, file, list }: { ask: Ask; file: boolean; list?: Assessed[] }) {
   const s = useStore();
   const mod = s.catalogue?.mods.find((m) => m.uid === ask.uid);
   const page = mod?.repoUrl || mod?.page;
+  const high = list?.some((p) => p.class === "high");
+  // Then neither answer is the obvious one, so Palm does not suggest any.
+  const needed = !high && list?.some((p) => p.place === "inside");
+  const open = page && (
+    <Button icon={<ExternalLink size={15} />} onClick={() => void s.attempt(() => api.openUrl(page))}>
+      {t("Open its page")}
+    </Button>
+  );
+  if (list)
+    return (
+      <Modal
+        wide
+        title={t("{name} comes with a program", { name: ask.name })}
+        onClose={() => ask.answer(null)}
+        foot={
+          <>
+            <Button onClick={() => ask.answer(null)}>{t("Cancel")}</Button>
+            {open}
+            {!high && (
+              <Button kind={needed ? undefined : "danger"} onClick={() => ask.answer("go")}>
+                {t("Install it with the program")}
+              </Button>
+            )}
+            <Button kind={needed ? undefined : "main"} data-focus={!needed || undefined} onClick={() => ask.answer("without")}>
+              {t("Install without the program")}
+            </Button>
+          </>
+        }
+      >
+        {needed && <p><b className="warn-text">{t("This mod probably needs its program to work.")}</b> {t("Install it with the program only if you trust the author.")}</p>}
+        <p>{t("Palm can install the mod's own files and leave the program out. If something is missing in the game then, install it again with the program.")}</p>
+        {list.map((p) => <About key={p.file} p={p} />)}
+        <p className="soft">
+          {high
+            ? t("Palm does not install this program. Think about whether you trust the rest of this mod.")
+            : file
+              ? t("With the program, only this one file gets through. Palm never starts it, but the mod may.")
+              : t("With the program, its later updates bring theirs without asking. Palm never starts one, but the mod may. You can change your answer in Settings, Behaviour.")}
+        </p>
+      </Modal>
+    );
   return (
     <Modal
       wide
@@ -34,11 +124,7 @@ function Program({ ask, file }: { ask: Ask; file: boolean }) {
       onClose={() => ask.answer(null)}
       foot={
         <>
-          {page && (
-            <Button icon={<ExternalLink size={15} />} onClick={() => void s.attempt(() => api.openUrl(page))}>
-              {t("Open its page")}
-            </Button>
-          )}
+          {open}
           <Button kind="danger" onClick={() => ask.answer("go")}>
             {file ? t("Allow just this file") : t("Allow just this mod")}
           </Button>
@@ -49,7 +135,7 @@ function Program({ ask, file }: { ask: Ask; file: boolean }) {
       }
     >
       <div className="unsafe">
-        <p>{t("Palm blocks programs (.exe) in mods. You can make an exception here.")}</p>
+        <p>{t("Without its program, nothing is left of this mod, so Palm blocked it. You can make an exception here. Windows Security and Palm then check the file before it is installed.")}</p>
         <ul>
           <li>
             <ShieldCheck size={20} aria-hidden />
@@ -96,6 +182,7 @@ function Doubt({ ask, word }: { ask: Ask; word: Word }) {
           ? t("{name} is reported not to work with {runner}. It may do nothing, or crash the game at start.", { name: ask.name, runner })
           : t("Palm could not verify whether {name} works with {runner}. It may still work, but compatibility has not been confirmed.", { name: ask.name, runner })}
       </p>
+      <p className="soft">{t("This is a compatibility notice, not a security warning.")}</p>
       {word.kind !== "none" && <p className="soft">{tr(word.text)}.</p>}
       {word.quote && <p className="quote">“{word.quote}”</p>}
       {others.length > 0 && (
@@ -106,6 +193,13 @@ function Doubt({ ask, word }: { ask: Ask; word: Word }) {
     </Modal>
   );
 }
+
+const GRADE: Record<Blocked["grade"], { name: string; look: string; about: string }> = {
+  confirmed: { name: en("Confirmed threat"), look: "bad-text", about: en("Nothing was installed. Windows Security knows this file as malware. Leave the mod out. Palm makes no exception for such a file.") },
+  guess: { name: en("High risk, not confirmed"), look: "bad-text", about: en("Nothing was installed. This is an automatic detection: the file resembles malware, but is no match with known malware. It can be a false alarm, but Palm cannot tell.") },
+  unwanted: { name: en("Potentially unwanted software"), look: "warn-text", about: en("Nothing was installed. Windows Security does not call this file malware, but software many people do not want. Palm cannot tell whether that is right.") },
+  unnamed: { name: en("High risk, not confirmed"), look: "bad-text", about: en("Nothing was installed. It can be a false alarm, but Palm cannot tell.") },
+};
 
 /** Windows Security blocked the download. The user looks into it, then allows it in Windows or here, or leaves it out. */
 function Stopped({ ask, b }: { ask: Ask; b: Blocked }) {
@@ -121,6 +215,7 @@ function Stopped({ ask, b }: { ask: Ask; b: Blocked }) {
     window.addEventListener("focus", back, { once: true });
     return () => window.removeEventListener("focus", back);
   }, [opened]);
+  const known = b.grade === "confirmed";
   const inner = b.inner.length === 1 ? b.inner[0]!.split(/[\\/]/).pop() : undefined;
   const all = b.inner.length > 1 && (
     <ul className="flagged">
@@ -148,7 +243,7 @@ function Stopped({ ask, b }: { ask: Ask; b: Blocked }) {
         {b.threat && <p><b>{all ? t("Windows Security detected these files as {threat}.", { threat: b.threat }) : t("Windows Security detected this file as {threat}.", { threat: b.threat })}</b></p>}
         {all}
         <p>{t("If it really is malware, it can steal your passwords, delete your files or take over your PC. Palm cannot tell whether it is safe.")}</p>
-        <p>{all ? t("Palm adds all of them to the exclusions of Windows Security, for the runner in use and Palm's own folders. Files with these names are no longer checked there, later versions of the mod included.") : t("Palm adds the file to the exclusions of Windows Security, for the runner in use and Palm's own folders. Files with this name are no longer checked there, later versions of the mod included.")}</p>
+        <p>{all ? t("Palm adds all of them to the exclusions of Windows Security, for the runner in use and Palm's own folders. Windows no longer checks files with these names there. Palm still has every other version of the mod checked before it installs it.") : t("Palm adds the file to the exclusions of Windows Security, for the runner in use and Palm's own folders. Windows no longer checks files with this name there. Palm still has every other version of the mod checked before it installs it.")}</p>
         <p>{t("The exclusion stays after you uninstall the mod. You can remove it in Windows Security: Virus & threat protection, Manage settings, Exclusions.")}</p>
         <p className="soft">{t("Windows asks for your permission next. Then Palm tries the install again. If Windows finds more in the unpacked files, Palm stops and asks once more.")}</p>
       </Modal>
@@ -160,18 +255,20 @@ function Stopped({ ask, b }: { ask: Ask; b: Blocked }) {
       onClose={() => ask.answer(null)}
       foot={
         <>
-          <Button onClick={() => ask.answer(null)}>{t("Cancel")}</Button>
+          <Button kind={known ? "main" : undefined} data-focus={known || undefined} onClick={() => ask.answer(null)}>{known ? t("Leave it out") : t("Cancel")}</Button>
           <Button onClick={() => ask.answer("go")}>{t("Try again")}</Button>
-          {ask.uid && (b.threat || b.sha256) && (
+          {ask.uid && (b.threat || b.sha256) && !known && (
             <Button kind="danger" onClick={() => (setOpened(false), setSure(true))}>{t("Allow through security?")}</Button>
           )}
-          <Button kind="main" onClick={() => void s.attempt(() => api.openProtectionHistory()).then((ok) => ok && setOpened(true))}>
+          <Button kind={known ? undefined : "main"} onClick={() => void s.attempt(() => api.openProtectionHistory()).then((ok) => ok && setOpened(true))}>
             {t("Open Protection history")}
           </Button>
         </>
       }
     >
-      <p>{t("Nothing was installed. It can be a false alarm, but Palm cannot tell.")}</p>
+      <p>
+        <b className={GRADE[b.grade].look}>{t(GRADE[b.grade].name)}.</b> {t(GRADE[b.grade].about)}
+      </p>
       <dl className="facts">
         <dt>{t("File")}</dt>
         <dd>
@@ -183,7 +280,6 @@ function Stopped({ ask, b }: { ask: Ask; b: Blocked }) {
             <dt>{t("Detected as")}</dt>
             <dd>
               {b.threat}
-              {b.threat.split(", ").every((x) => x.endsWith("!ml")) && <small>{t("A guess by machine learning, not a match with known malware.")}</small>}
             </dd>
           </>
         )}
@@ -208,11 +304,21 @@ function Stopped({ ask, b }: { ask: Ask; b: Blocked }) {
           </li>
         )}
         <li>
-          <p>{t("Only if you trust the author: open Protection history, find this file, and choose Actions, Allow on device. It then runs in your game with full access to your PC. Windows may also let through other files it detects under the same name.")}</p>
+          <p>{t("Think it is a false alarm? Tell Microsoft or the mod's author. Microsoft corrects its detections, and Palm asks for the newest ones each time a file is blocked.")}</p>
+          <Button icon={<ExternalLink size={15} />} onClick={() => void s.attempt(() => api.openUrl("https://www.microsoft.com/en-us/wdsi/filesubmission"))}>
+            {t("Report a false alarm")}
+          </Button>
         </li>
-        <li>
-          <p>{t("Come back to Palm. It downloads the file again, makes sure it is the same one, and has it checked again.")}</p>
-        </li>
+        {!known && (
+          <>
+            <li>
+              <p>{t("Only if you trust the author: open Protection history, find this file, and choose Actions, Allow on device. It then runs in your game with full access to your PC. Windows may also let through other files it detects under the same name.")}</p>
+            </li>
+            <li>
+              <p>{t("Come back to Palm. It downloads the file again, makes sure it is the same one, and has it checked again.")}</p>
+            </li>
+          </>
+        )}
       </ol>
     </Modal>
   );
