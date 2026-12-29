@@ -1343,6 +1343,13 @@ pub(crate) async fn download_now(s: &App, uid: String, mut tag: Option<String>, 
     if policy::refused_files([a.name.as_str()].into_iter()).is_some() {
         return Err("Palm does not support this mod.".into());
     }
+    // Said before a large download instead of after it.
+    if a.size > 100 << 20
+        && let Some(files) = crate::peek::files(&s.net, &a.url).await
+        && policy::needs_own_installer(&files.into_iter().map(|(f, _)| f).collect::<Vec<_>>())
+    {
+        return Err(policy::OWN_INSTALLER.into());
+    }
     let id = s.downloads.add(&s.settings().download_dir, m, Some(tag), a.name, a.url, a.size, a.sha256).map_err(text)?;
     Ok(Started { id: Some(id), manual: None, site: false })
 }
@@ -1731,7 +1738,7 @@ impl App {
         match &got {
             Ok(r) if r.report.verdict != compat::Verdict::Green => s.note_problem(&r.info, r.version.clone(), None, &r.report),
             // Palm did as it was told: no problem to look into.
-            Err(e) if [policy::PROGRAM, policy::KEPT].contains(&text_of(e).as_str()) => {}
+            Err(e) if [policy::PROGRAM, policy::KEPT, policy::OWN_INSTALLER].contains(&text_of(e).as_str()) => {}
             Err(e) => s.note_problem(&what, was, Some(text_of(e)), &Report::default()),
             Ok(_) => {}
         }

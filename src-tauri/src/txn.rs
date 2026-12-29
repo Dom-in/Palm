@@ -97,6 +97,13 @@ fn swap(from: &Path, to: &Path) -> std::io::Result<()> {
 /// In a backup set once `Store::share` went through it: the checksum of each copy.
 const SHARED: &str = "shared.json";
 
+/// Code Windows can load, also while the mod is switched off.
+fn is_code(path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+    let name = name.trim_end_matches(".off").trim_end_matches(".disabled");
+    crate::policy::is_program(name) || [".dll", ".asi", ".pyd", ".sys"].iter().any(|x| name.ends_with(x))
+}
+
 /// Replace `copy` with another name of `same`. Until the link is there, the copy stays.
 fn link_over(same: &Path, copy: &Path) -> std::io::Result<()> {
     let tmp = temp_name(copy);
@@ -295,7 +302,8 @@ impl Store {
 
     /// Keep content that several backup sets hold only once on the disk. An update backs up all of a mod's files,
     /// and most are the same each time. Every set keeps its files: the copies become hard links, and nothing
-    /// writes into one. Returns the bytes freed.
+    /// writes into one. Mods' code stays as it is: Windows Security scans what is opened, and would warn about
+    /// old copies nobody uses. Returns the bytes freed.
     pub fn share(&self) -> u64 {
         let mut known: HashMap<String, PathBuf> = HashMap::new();
         let (mut fresh, mut freed) = (vec![], 0);
@@ -313,7 +321,7 @@ impl Store {
                 break;
             }
             let mut done = HashMap::new();
-            for copy in set.files.iter().map(|f| &f.copy).filter(|c| c.parent() == Some(&dir)) {
+            for copy in set.files.iter().map(|f| &f.copy).filter(|c| c.parent() == Some(&dir) && !is_code(c)) {
                 let (Ok(sha), Some(name), Ok(size)) = (fsx::sha256_file(copy), copy.file_name(), fs::metadata(copy).map(|m| m.len())) else { continue };
                 // Read once more: a damaged copy must not take the place of a good one.
                 match known.get(&sha).filter(|k| *k != copy && fsx::sha256_file(k).is_ok_and(|s| s == sha)) {
@@ -380,7 +388,7 @@ mod tests {
     #[test]
     fn the_same_content_is_kept_once_and_every_backup_still_works() {
         let f = Fx::new();
-        let (game, big) = (f.p("game/big.asi"), "x".repeat(5000));
+        let (game, big) = (f.p("game/big.rpf"), "x".repeat(5000));
         let put = |text: &str| {
             let p = f.p("new/big");
             fs::write(&p, text).unwrap();
@@ -392,7 +400,7 @@ mod tests {
         }
         assert_eq!(f.store.share(), 10_000, "three copies of the same, one stays");
         assert_eq!(f.store.share(), 0, "done once");
-        let copies: Vec<PathBuf> = ["a", "b", "c"].map(|id| f.store.backups.join(id).join("0000-big.asi")).into();
+        let copies: Vec<PathBuf> = ["a", "b", "c"].map(|id| f.store.backups.join(id).join("0000-big.rpf")).into();
         assert!(copies.iter().all(|c| fs::read_to_string(c).unwrap() == big));
 
         // A later set joins them, and going back to a backup writes to the game's file only.
@@ -411,7 +419,25 @@ mod tests {
         fs::write(&game, &big).unwrap();
         f.store.run("e", "x", put("new"), &|_, _, _| {}, |_| Ok(())).unwrap();
         assert_eq!(f.store.share(), 0);
-        assert_eq!(fs::read_to_string(f.store.backups.join("e").join("0000-big.asi")).unwrap(), big);
+        assert_eq!(fs::read_to_string(f.store.backups.join("e").join("0000-big.rpf")).unwrap(), big);
+    }
+
+    #[test]
+    fn old_copies_of_a_mods_code_are_left_alone() {
+        let f = Fx::new();
+        for name in ["mod.asi", "Mod.DLL", "mod.asi.off", "mod.dll.disabled", "tool.exe"] {
+            let game = f.p("game").join(name);
+            fs::write(&game, "x".repeat(5000)).unwrap();
+            for n in ["a", "b"] {
+                let p = f.p("new/again");
+                fs::write(&p, "x".repeat(5000)).unwrap();
+                f.store.run(&format!("{n}-{name}"), "x", vec![(game.clone(), Some(p))], &|_, _, _| {}, |_| Ok(())).unwrap();
+            }
+        }
+        assert_eq!(f.store.share(), 0);
+        let noted: HashMap<String, String> = fsx::read_json(&f.store.backups.join("a-mod.asi").join(SHARED)).unwrap();
+        assert!(noted.is_empty(), "not even read");
+        assert!(!is_code(Path::new("textures.rpf")) && !is_code(Path::new("script.luau")));
     }
 
     #[test]

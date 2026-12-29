@@ -107,6 +107,17 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "asks GitHub"]
+    async fn a_real_mod_with_its_own_installer() {
+        let t = tempfile::tempdir().unwrap();
+        let net = Net::new(t.path().into(), None).unwrap();
+        for (url, own) in [("https://github.com/jojohanse/mandy-total-replace/releases/download/v2.1.0/mandy-total-2.1.0.zip", true), ("https://github.com/zbgc/real-miami-signage/releases/download/v2.3.4/Real-Miami-Signage-v2.3.4.zip", false)] {
+            let all: Vec<String> = files(&net, url).await.unwrap().into_iter().map(|(f, _)| f).collect();
+            assert_eq!(policy::needs_own_installer(&all), own, "{url}");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "asks GitHub"]
     async fn real_releases() {
         let t = tempfile::tempdir().unwrap();
         let net = Net::new(t.path().into(), None).unwrap();

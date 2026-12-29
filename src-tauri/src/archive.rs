@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::{Context, Result, bail, ensure};
 
-use crate::fsx;
+use crate::{fsx, policy};
 
 const MAX_FILES: usize = 20_000;
 const MAX_TOTAL: u64 = 20 * 1024 * 1024 * 1024;
@@ -118,11 +118,14 @@ pub fn extract(path: &Path, dest: &Path) -> Result<Kind> {
             fs::copy(path, fsx::join_checked(dest, &real_name(name))?)?;
         }
     }
+    ensure!(kind == Kind::Loose || !policy::needs_own_installer(&fsx::walk(dest)?), policy::OWN_INSTALLER);
     Ok(kind)
 }
 
 fn zip(path: &Path, dest: &Path, budget: &mut Budget) -> Result<()> {
     let mut zip = zip::ZipArchive::new(fs::File::open(path)?).context("Damaged ZIP archive")?;
+    // Such a mod can hold more files than Palm unpacks, so it is looked for first.
+    ensure!(!policy::needs_own_installer(&zip.file_names().flatten().map(|n| n.into_owned()).collect::<Vec<_>>()), policy::OWN_INSTALLER);
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).context("Damaged or password-protected ZIP archive")?;
         if entry.is_dir() {
@@ -239,6 +242,32 @@ pub mod tests {
     fn names_differing_only_by_case_are_refused() {
         let (_t, a, d) = setup(&[("a/X.asi", b"1"), ("a/x.ASI", b"2")]);
         assert!(extract(&a, &d).unwrap_err().to_string().contains("same file twice"));
+    }
+
+    #[test]
+    fn a_mod_that_builds_game_archives_itself_is_refused() {
+        let said = |files: &[&str]| {
+            let (_t, a, d) = setup(&files.iter().map(|f| (*f, &b"x"[..])).collect::<Vec<_>>());
+            extract(&a, &d).map_err(|e| e.to_string())
+        };
+        let own = Err(policy::OWN_INSTALLER.to_string());
+        assert_eq!(said(&["V/Install.cmd", "V/audio/Story000.rpf/sfx/1.opus", "V/mod/voice.asi"]), own);
+        assert_eq!(said(&["Install.bat", "mods/x.asi"]), Ok(Kind::Zip), "Palm can do without this script");
+        assert_eq!(said(&["Install.bat", "mods/stream/x.rpf/1.ytd", "pack/y.rpf"]), Ok(Kind::Zip), "a loader reads this folder");
+        assert_eq!(said(&["audio/x.rpf/1.opus", "installer/readme.txt"]), Ok(Kind::Zip), "nothing says it packs them");
+
+        // Said instead of the limit on files.
+        let many: Vec<String> = (0..=MAX_FILES).map(|i| format!("audio/x.rpf/{i}")).chain(["install.ps1".into()]).collect();
+        assert_eq!(said(&many.iter().map(String::as_str).collect::<Vec<_>>()), own);
+
+        let t = tempfile::tempdir().unwrap();
+        let src = t.path().join("src");
+        fs::create_dir_all(src.join("audio/x.rpf")).unwrap();
+        fs::write(src.join("audio/x.rpf/1.opus"), b"x").unwrap();
+        fs::write(src.join("install.cmd"), b"x").unwrap();
+        let a = t.path().join("a.7z");
+        sevenz_rust2::compress_to_path(&src, &a).unwrap();
+        assert_eq!(extract(&a, &t.path().join("out")).map_err(|e| e.to_string()), own);
     }
 
     #[test]

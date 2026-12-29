@@ -23,6 +23,25 @@ pub const PROGRAM: &str = "This mod comes with a program (.exe), so Palm blocked
 /// Said when a tool the user runs by hand was downloaded with the blocking off and holds nothing to install.
 pub const KEPT: &str = "Palm saved this program, but never starts it. Programs can harm your PC.";
 
+/// Said when the mod's own script has to build it into the game's archives.
+pub const OWN_INSTALLER: &str = "This mod only works with its own installer, which rebuilds the game's files. Palm cannot do that, so it installed nothing. The mod's page says how to install it.";
+
+/// Pieces for a game archive (`x.rpf/…`) and a script that packs them. Copied into the game, the rest of the mod
+/// would look installed and do nothing. Many mods bring a script Palm can do without, so that alone says nothing,
+/// and folders a loader reads may be named like an archive.
+pub fn needs_own_installer(files: &[String]) -> bool {
+    let script = |f: &str| {
+        let name = f.rsplit('/').next().unwrap_or(f);
+        name.rsplit_once('.').is_some_and(|(n, e)| ["install", "installer", "setup"].contains(&n) && ["cmd", "bat", "ps1"].contains(&e))
+    };
+    let piece = |f: &str| {
+        let mut dirs = f.rsplit_once('/').map_or("", |(d, _)| d).split('/').take_while(|d| !["mods", "plugins", "scripts"].contains(d));
+        dirs.any(|d| d.ends_with(".rpf"))
+    };
+    let all: Vec<String> = files.iter().map(|f| f.replace('\\', "/").to_lowercase()).collect();
+    all.iter().any(|f| script(f)) && all.iter().any(|f| piece(f))
+}
+
 /// A file Windows starts as a program.
 pub fn is_program(name: &str) -> bool {
     name.trim_end_matches(['.', ' ']).rsplit_once('.').is_some_and(|(_, ext)| ["exe", "msi", "msix", "scr", "com", "pif"].iter().any(|x| ext.eq_ignore_ascii_case(x)))

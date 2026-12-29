@@ -702,6 +702,7 @@ export const zh: Record<string, string> = {
   "Suspect brings its own VISE, so this one is not copied. To use yours there, switch to Suspect and let Palm manage VISE.": "Suspect 自带 VISE，所以不会复制这个。要在那里使用你的 VISE，请切换到 Suspect，让 Palm 管理 VISE。",
   "Only an update for an older version, not the whole mod": "只是旧版本的更新包，不是完整模组",
   "This version is only an update for an older one, not the whole mod. Its page says how to add it.": "这个版本只是旧版本的更新包，不是完整模组。模组页面说明了如何添加它。",
+  "This mod only works with its own installer, which rebuilds the game's files. Palm cannot do that, so it installed nothing. The mod's page says how to install it.": "这个模组必须用它自带的安装程序安装，该程序会重新打包游戏文件。Palm 做不到这一点，所以没有安装任何内容。模组页面说明了安装方法。",
   "This file is only an update for an older version, not the whole mod. Palm left your mods as they are. The mod's page says how to add it.": "这个文件只是旧版本的更新包，不是完整模组。Palm 没有改动你的模组。模组页面说明了如何添加它。",
   "Holds far fewer files than the mod you have": "文件比你现有的模组少得多",
   "Palm removes the files the new version does not hold, so the mod may stop working.": "Palm 会删除新版本中没有的文件，所以模组可能无法再使用。",
