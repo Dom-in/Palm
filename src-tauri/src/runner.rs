@@ -121,7 +121,7 @@ fn read_config(path: PathBuf) -> Option<LauncherConfig> {
 pub fn is_runner_name(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     n.ends_with(".exe")
-        && (n.starts_with("vodka") || n.starts_with("larp") || is_shadder(&n) || n.starts_with("victory-suspect"))
+        && (n.starts_with("vodka") || n.starts_with("larp") || is_shadder(&n) || is_suspect_name(&n))
         // LMB's own tools are larp-baker.exe and larp-convert.exe.
         && !["launcher", "setup", "update", "install", "crash", "baker", "convert"].iter().any(|w| n.contains(w))
 }
@@ -146,32 +146,78 @@ pub fn kind(exe: &Path) -> Option<&'static str> {
         Some("Shadder")
     } else if n.starts_with("larp") && is_runner_name(&n) && lmb_home(exe.parent()?).is_some() {
         Some(LMB)
-    } else if n.starts_with("victory-suspect") && is_runner_name(&n) {
+    } else if is_suspect_name(&n) && is_runner_name(&n) {
         Some(SUSPECT)
     } else {
         None
     }
 }
 
-/// VIctory Suspect. Its launcher is one program in any folder. Everything else is in its home,
-/// where each engine version has a folder of its own: `versions\v2.2.1\victory-suspect.exe`.
+/// Suspect, up to 2.4 VIctory Suspect. Its launcher is one program in any folder. Everything else is in its home,
+/// where each version of its Classic engine has a folder of its own: `versions\v3.0.0\suspect-classic.exe`.
 pub const SUSPECT: &str = "Suspect";
-const SUSPECT_ENGINE: &str = "victory-suspect.exe";
+const SUSPECT_ENGINES: [&str; 2] = ["suspect-classic.exe", "victory-suspect.exe"];
+/// Since 3.0 there is a second engine, in one folder for every version: `native\suspect-native.exe` prepares the
+/// game and starts `native\native\suspect-native.exe`, which it made and which is the runner.
+const SUSPECT_NATIVE: &str = "suspect-native.exe";
+
+fn is_suspect_name(lower: &str) -> bool {
+    lower.starts_with("victory-suspect") || lower.starts_with("suspect-classic") || lower == SUSPECT_NATIVE
+}
+
+/// The Classic engine in a version's folder, under the name that version has.
+pub fn suspect_classic(dir: &Path) -> Option<PathBuf> {
+    SUSPECT_ENGINES.iter().map(|n| dir.join(n)).find(|e| e.is_file())
+}
+
+pub fn is_suspect_native(exe: &Path) -> bool {
+    exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case(SUSPECT_NATIVE))
+}
+
+/// Suspect Native's own starter, which also prepares shaders after the game was closed. It is not the game.
+pub fn is_suspect_starter(exe: &Path) -> bool {
+    is_suspect_native(exe) && !exe.parent().and_then(Path::parent).is_some_and(is_native_dir)
+}
+
+fn is_native_dir(dir: &Path) -> bool {
+    dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("native"))
+}
 
 pub fn is_suspect_launcher(path: &Path) -> bool {
     path.file_name().is_some_and(|n| {
         let n = n.to_string_lossy().to_ascii_lowercase();
-        n.starts_with("victory-suspect") && n.contains("launcher") && n.ends_with(".exe")
+        (n.starts_with("victory-suspect") || n.starts_with("suspect")) && n.contains("launcher") && n.ends_with(".exe")
     })
 }
 
 /// Suspect's home as its launcher finds it.
 pub fn suspect_root(local: &Path) -> PathBuf {
-    env::var_os("VICTORY_SUSPECT_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| local.join("VIctorySuspect"))
+    if let Some(set) = ["SUSPECT_HOME", "VICTORY_SUSPECT_HOME"].iter().find_map(|v| env::var_os(v).map(PathBuf::from).filter(|p| p.is_absolute())) {
+        return set;
+    }
+    let (new, old) = (local.join("Suspect"), local.join("VIctorySuspect"));
+    // The user chose another folder in the launcher.
+    if let Ok(text) = fs::read_to_string(new.join("home.txt")) {
+        let chosen = PathBuf::from(text.trim_start_matches('\u{feff}').trim());
+        if chosen.is_absolute() {
+            return chosen;
+        }
+    }
+    // Its launcher gives the old folder the new name once, unless something is in the way.
+    let used = |d: &Path| ["versions", "data", "native"].iter().any(|n| d.join(n).is_dir());
+    if used(&old) && !(renamed_suspect(&new) && used(&new)) { old } else { new }
+}
+
+/// Whether a launcher from 3.0 on looks after this home. It brings no VISE and has no switch for it.
+pub fn renamed_suspect(home: &Path) -> bool {
+    home.join("launcher").join("home.lock").is_file()
 }
 
 /// The home an engine's folder belongs to. An engine kept elsewhere uses the usual one.
 pub fn suspect_home(dir: &Path) -> PathBuf {
+    if let Some(up) = dir.parent().filter(|_| is_native_dir(dir)) {
+        return up.parent().filter(|_| is_native_dir(up)).unwrap_or(up).to_path_buf();
+    }
     let versions = dir.parent().filter(|v| v.file_name().is_some_and(|n| n.eq_ignore_ascii_case("versions")));
     versions.and_then(Path::parent).map_or_else(|| suspect_root(&env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default()), Path::to_path_buf)
 }
@@ -181,6 +227,7 @@ pub fn suspect_home(dir: &Path) -> PathBuf {
 pub struct SuspectConfig {
     pub game: Option<PathBuf>,
     selected: String,
+    native: bool,
     /// VISE, which the launcher calls the menu in the game: every start puts it there, or parks it.
     pub menu: bool,
 }
@@ -190,20 +237,27 @@ pub fn suspect_config(home: &Path) -> SuspectConfig {
     SuspectConfig {
         game: json["game_dir"].as_str().filter(|s| !s.is_empty()).map(PathBuf::from),
         selected: json["selected"].as_str().unwrap_or_default().into(),
-        menu: json["mod_menu"] != false,
+        native: json["engine"] == "native",
+        menu: json["mod_menu"] != false && !renamed_suspect(home),
     }
 }
 
-/// The engine the launcher starts: the chosen version, else the newest one installed, by its own order.
+/// The engine the launcher starts: Native when it is chosen or alone, else the chosen version of Classic, else the
+/// newest one installed, by its own order. Native counts once it has made the game's program, at its first start.
 pub fn suspect_engine(home: &Path) -> Option<PathBuf> {
-    let chosen = suspect_config(home).selected;
+    let SuspectConfig { selected: chosen, native: wanted, .. } = suspect_config(home);
+    let native = Some(home.join("native").join("native").join(SUSPECT_NATIVE)).filter(|e| e.is_file());
+    if wanted && native.is_some() {
+        return native;
+    }
     let mut all: Vec<(String, PathBuf, Value)> = fs::read_dir(home.join("versions"))
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|e| Some((e.file_name().into_string().ok()?, e.path())))
-        .filter(|(tag, dir)| tag.starts_with('v') && dir.join(SUSPECT_ENGINE).is_file())
-        .map(|(tag, dir)| (tag, dir.join(SUSPECT_ENGINE), fsx::read_json(&dir.join("suspect-install.json")).unwrap_or_default()))
+        .filter(|(tag, _)| tag.starts_with('v'))
+        .filter_map(|(tag, dir)| Some((tag, suspect_classic(&dir)?, dir)))
+        .map(|(tag, exe, dir)| (tag, exe, fsx::read_json(&dir.join("suspect-install.json")).unwrap_or_default()))
         .collect();
     // An engine that reads suspect.toml is newer than one that does not, whatever its number.
     all.sort_by(|(at, _, a), (bt, _, b)| {
@@ -212,7 +266,7 @@ pub fn suspect_engine(home: &Path) -> Option<PathBuf> {
         toml(b).cmp(&toml(a)).then_with(|| semver(&version(b, bt)).cmp(&semver(&version(a, at)))).then_with(|| b["installed"].as_u64().cmp(&a["installed"].as_u64()))
     });
     let at = all.iter().position(|(tag, ..)| *tag == chosen).unwrap_or(0);
-    (at < all.len()).then(|| all.swap_remove(at).1)
+    (at < all.len()).then(|| all.swap_remove(at).1).or(native)
 }
 
 /// A version in the launcher's order: a pre-release comes before its release.
@@ -224,7 +278,8 @@ pub fn semver(v: &str) -> (Vec<u64>, bool, Vec<(u64, String)>) {
 
 /// The version its launcher noted, else the one its folder is named after.
 fn suspect_version(dir: &Path) -> Option<String> {
-    let json: Value = fsx::read_json(&dir.join("suspect-install.json")).unwrap_or_default();
+    let native = dir.parent().filter(|up| is_native_dir(dir) && is_native_dir(up)).map(|up| up.join("suspect-native.json"));
+    let json: Value = fsx::read_json(&native.unwrap_or_else(|| dir.join("suspect-install.json"))).unwrap_or_default();
     let tag = || dir.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| n.starts_with('v') && n[1..].starts_with(|c: char| c.is_ascii_digit()));
     json["version"].as_str().filter(|v| !v.is_empty()).map(str::to_owned).or_else(tag).map(|v| v.trim_start_matches('v').to_string())
 }
@@ -297,6 +352,9 @@ pub fn known_as(exe: PathBuf) -> PathBuf {
     }
     if let Some(main) = second_renderer(&exe) {
         return main;
+    }
+    if is_suspect_starter(&exe) {
+        return Some(exe.with_file_name("native").join(SUSPECT_NATIVE)).filter(|e| e.is_file()).unwrap_or(exe);
     }
     let Some(dir) = exe.parent().filter(|_| name == LMB_LAUNCHER || kind(&exe) == Some(LMB)) else { return exe };
     match lmb_new(dir) {
@@ -570,6 +628,7 @@ fn suspect_vise(dir: &Path, home: &Path, warnings: &mut Vec<String>) -> Vise {
 
 /// `any`: every runner exe in that folder counts. LMB's launcher starts the build made for the
 /// PC's processor, such as larp-znver5.exe. Suspect's engines share a mods folder, so any of them counts.
+/// Suspect Native's starter counts too: it still works with these files.
 pub(crate) fn is_running(exe: &Path, any: bool) -> bool {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
     // If Windows will not list processes, a running game still holds its files open, which
@@ -581,10 +640,10 @@ pub(crate) fn is_running(exe: &Path, any: bool) -> bool {
         ProcessRefreshKind::nothing().with_exe(UpdateKind::Always),
     );
     let low = |p: &Path| p.to_string_lossy().to_ascii_lowercase();
-    let versions = |e: &Path| (kind(e) == Some(SUSPECT)).then(|| e.parent()?.parent().map(low)).flatten();
+    let suspect = |e: &Path| (kind(e) == Some(SUSPECT)).then(|| e.parent().map(|d| low(&suspect_home(d)))).flatten();
     // LMB has engines in two folders.
     let lmb = |e: &Path| (kind(e) == Some(LMB)).then(|| e.parent().and_then(lmb_home)).flatten().map(|h| low(&h));
-    let sibling = |e: &Path| any && lmb(e).is_some_and(|h| lmb(exe) == Some(h)) || any && versions(e).is_some_and(|v| versions(exe) == Some(v)) || any && e.parent().map(low) == exe.parent().map(low) && e.file_name().is_some_and(|n| is_runner_name(&n.to_string_lossy()));
+    let sibling = |e: &Path| any && lmb(e).is_some_and(|h| lmb(exe) == Some(h)) || any && suspect(e).is_some_and(|h| suspect(exe) == Some(h)) || any && e.parent().map(low) == exe.parent().map(low) && e.file_name().is_some_and(|n| is_runner_name(&n.to_string_lossy()));
     sys.processes().values().any(|p| p.exe().is_some_and(|e| low(e) == low(exe) || sibling(e) || second_renderer(e).is_some_and(|m| low(&m) == low(exe))))
 }
 
@@ -676,8 +735,10 @@ pub fn inspect(exe: &Path, extra: Option<&Path>, launcher: Option<&LauncherConfi
     }
     if suspect.is_some() {
         // The last place it looks, another one only when VICTORY_SUSPECT_HOME moved its home.
-        let usual = env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join("VIctorySuspect").join("mods"));
-        native_dirs.extend(usual.filter(|d| d.is_dir() && !native_dirs.iter().any(|x| same_path(x, d))));
+        for name in ["Suspect", "VIctorySuspect"] {
+            let usual = env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join(name).join("mods"));
+            native_dirs.extend(usual.filter(|d| d.is_dir() && !native_dirs.iter().any(|x| same_path(x, d))));
+        }
     }
     if home.is_some() {
         // The last place LMB looks, shared with other larp builds.
@@ -715,7 +776,7 @@ pub fn inspect(exe: &Path, extra: Option<&Path>, launcher: Option<&LauncherConfi
     };
     let name = exe.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
     let vise = match &suspect {
-        Some(h) if !crate::suspect::ours(&dir) => Some(suspect_vise(&dir, h, &mut warnings)),
+        Some(h) if !crate::suspect::ours(&dir) && !renamed_suspect(h) => Some(suspect_vise(&dir, h, &mut warnings)),
         _ => vise(&dir, &mut warnings),
     };
     let shadder = is_shadder(&name);
@@ -723,7 +784,7 @@ pub fn inspect(exe: &Path, extra: Option<&Path>, launcher: Option<&LauncherConfi
     Ok(Runner {
         is_vodka: name.starts_with("vodka"),
         name: kind(exe).map_or_else(|| name.trim_end_matches(".exe").into(), Into::into),
-        data_dir: if shadder { shadder_data(&dir) } else { suspect.as_ref().map(|h| h.join("data")).or(lmb.and_then(|l| l.data)) },
+        data_dir: if shadder { shadder_data(&dir) } else { suspect.as_ref().map(|h| if is_suspect_native(exe) { h.join("native").join("home").join("data") } else { h.join("data") }).or(lmb.and_then(|l| l.data)) },
         test: is_test_build(exe, version.as_deref()),
         version,
         vicehook_native: native_dirs.iter().any(|d| d.join("ViceHook.dll").is_file()),
@@ -805,7 +866,7 @@ pub fn scan(r: &Runner) -> Vec<FoundMod> {
 
 /// Suspect's launcher parks the mods it can switch in `plugins\disabled` and `scripts\disabled`.
 pub fn is_suspect_dir(dir: &Path) -> bool {
-    dir.join(SUSPECT_ENGINE).is_file()
+    suspect_classic(dir).is_some() || dir.join(SUSPECT_NATIVE).is_file()
 }
 
 /// The path a loadable file moves to when switched on or off. LMB's launcher parks scripts in
@@ -1135,6 +1196,52 @@ pub mod tests {
         let note = serde_json::json!({ "tag": tag, "version": tag.trim_start_matches('v'), "settings": settings, "installed": installed });
         fs::write(dir.join("suspect-install.json"), note.to_string()).unwrap();
         dir.join("victory-suspect.exe")
+    }
+
+    #[test]
+    fn suspect_3_has_new_names_and_a_second_engine() {
+        let t = tempfile::tempdir().unwrap();
+        let (old, home) = (t.path().join("VIctorySuspect"), t.path().join("Suspect"));
+        let put = |p: PathBuf, text: &str| {
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, text).unwrap();
+        };
+        assert_eq!(suspect_root(t.path()), home, "nothing there yet");
+        suspect_install(&old, "v2.4.0", "suspect.toml", 100);
+        assert_eq!(suspect_root(t.path()), old);
+        put(home.join("launcher/home.lock"), "");
+        assert_eq!(suspect_root(t.path()), old, "a new folder without data never hides the old one");
+        fs::rename(old.join("versions"), home.join("versions")).unwrap();
+        assert_eq!(suspect_root(t.path()), home);
+        // The old engine keeps its name beside the new one, and the launcher brings no VISE any more.
+        let before = home.join("versions").join("v2.4.0").join("victory-suspect.exe");
+        assert_eq!(suspect_engine(&home), Some(before));
+        let classic = home.join("versions").join("v3.1.0").join("suspect-classic.exe");
+        put(classic.clone(), "MZ");
+        put(classic.with_file_name("suspect-install.json"), r#"{"version":"3.1.0","settings":"suspect.toml","installed":200}"#);
+        let r = inspect(&classic, None, None).unwrap();
+        assert_eq!((suspect_engine(&home), r.name.as_str(), r.version.as_deref(), r.vise.is_none()), (Some(classic.clone()), SUSPECT, Some("3.1.0"), true));
+        assert_eq!((&r.native_dir, r.data_dir.as_ref()), (&home.join("mods"), Some(&home.join("data"))));
+        // Native counts once it made the game's program.
+        suspect_settings(&home, serde_json::json!({ "engine": "native", "selected": "v3.1.0" }));
+        let starter = home.join("native").join("suspect-native.exe");
+        let native = home.join("native").join("native").join("suspect-native.exe");
+        put(starter.clone(), "MZ");
+        assert_eq!((suspect_engine(&home), known_as(starter.clone())), (Some(classic), starter.clone()));
+        put(native.clone(), "MZ");
+        put(home.join("native/suspect-native.json"), r#"{"version":"v3.1.0"}"#);
+        assert_eq!((suspect_engine(&home), known_as(starter.clone())), (Some(native.clone()), native.clone()));
+        assert!(is_suspect_starter(&starter) && !is_suspect_starter(&native));
+        let r = inspect(&native, None, None).unwrap();
+        assert_eq!((r.name.as_str(), r.version.as_deref(), &r.native_dir), (SUSPECT, Some("3.1.0"), &home.join("mods")));
+        assert_eq!((r.data_dir, suspect_home(starter.parent().unwrap())), (Some(home.join("native").join("home").join("data")), home.clone()));
+        fs::remove_dir_all(home.join("versions")).unwrap();
+        suspect_settings(&home, serde_json::json!({}));
+        assert_eq!(suspect_engine(&home), Some(native), "alone it needs no choice");
+        // Another folder the user chose in the launcher.
+        put(home.join("home.txt"), &t.path().join("Mine").to_string_lossy());
+        assert_eq!(suspect_root(t.path()), t.path().join("Mine"));
+        assert!(is_suspect_launcher(Path::new("C:/x/Suspect-Launcher.exe")) && !is_runner_name("Suspect-Launcher.exe") && !is_runner_name("Suspect-Native-3.1.0.exe"));
     }
 
     fn suspect_settings(home: &Path, json: Value) {

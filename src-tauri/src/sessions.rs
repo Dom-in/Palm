@@ -53,7 +53,7 @@ pub fn running() -> Option<(PathBuf, u64)> {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
     let mut sys = System::new().ok()?;
     sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_exe(UpdateKind::Always));
-    let games = sys.processes().values().filter(|p| p.exe().and_then(Path::file_name).is_some_and(|n| runner::is_runner_name(&n.to_string_lossy())));
+    let games = sys.processes().values().filter(|p| p.exe().is_some_and(|e| !runner::is_suspect_starter(e) && e.file_name().is_some_and(|n| runner::is_runner_name(&n.to_string_lossy()))));
     let games: Vec<_> = games.collect();
     if games.is_empty() {
         return None;
@@ -116,10 +116,11 @@ pub fn lmb(exe: &Path) -> Option<Session> {
 /// The last session in Suspect's logs. Its launcher writes one note just before the game starts and one when it has ended,
 /// also when the user said no to the engine's question and nothing was played. Its own history leaves those out.
 pub fn suspect(exe: &Path) -> Option<Session> {
-    const NOTE: &str = "-runtime.log.launch.json";
+    // "-runtime.log" is Classic's, "-native.log" Native's.
+    const NOTES: [&str; 2] = ["-runtime.log.launch.json", "-native.log.launch.json"];
     let home = runner::suspect_home(exe.parent()?);
     let secs = |p: &Path| Some(fs::metadata(p).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs());
-    let notes = fs::read_dir(home.join("logs")).ok()?.flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().ends_with(NOTE));
+    let notes = fs::read_dir(home.join("logs")).ok()?.flatten().map(|e| e.path()).filter(|p| NOTES.iter().any(|n| p.to_string_lossy().ends_with(n)));
     let mut notes: Vec<_> = notes.filter_map(|p| Some((secs(&p)?, p))).collect();
     notes.sort();
     let json = |p: &Path| fsx::read_json::<Value>(p).unwrap_or_default();
@@ -133,8 +134,10 @@ pub fn suspect(exe: &Path) -> Option<Session> {
         }
         // Without the second note the launcher was closed first: the game ran at least until its last line.
         let end = exit["Ended"].as_u64().or_else(|| secs(Path::new(&log)))?;
-        let tag = json(&note)["Version"].as_str().unwrap_or_default().to_owned();
-        let engine = Some(home.join("versions").join(&tag).join("victory-suspect.exe")).filter(|p| !tag.is_empty() && p.is_file()).unwrap_or_else(|| exe.into());
+        let what = json(&note);
+        let tag = what["Version"].as_str().unwrap_or_default();
+        let native = Some(home.join("native").join("native").join("suspect-native.exe")).filter(|p| what["Engine"] == "native" && p.is_file());
+        let engine = native.or_else(|| runner::suspect_classic(&home.join("versions").join(tag)).filter(|_| !tag.is_empty())).unwrap_or_else(|| exe.into());
         (end >= start).then(|| Session { name: name(&engine), exe: engine, start, end, live: false, whole: exit["Ended"].is_u64() })
     })
 }
@@ -229,6 +232,15 @@ mod tests {
         assert_eq!(suspect(&exe).unwrap(), played);
         note(-1073741819);
         assert_eq!(suspect(&exe).unwrap().start, played.start + 1000, "a crash right after the start was a real start");
+        // Suspect Native's note has the same version number as Classic's.
+        let native = runner::suspect_home(exe.parent().unwrap()).join("native").join("native").join("suspect-native.exe");
+        fs::create_dir_all(native.parent().unwrap()).unwrap();
+        fs::write(&native, "MZ").unwrap();
+        let file = logs.join("20261225-150000-native.log.launch.json");
+        fs::write(&file, r#"{"Engine":"native","Version":"v2.2.1"}"#).unwrap();
+        fs::File::options().write(true).open(&file).unwrap().set_modified(UNIX_EPOCH + Duration::from_secs(played.start + 2000)).unwrap();
+        fs::write(logs.join("20261225-150000-native.log.exit.json"), format!(r#"{{"ExitCode":1,"Ended":{}}}"#, played.start + 2600)).unwrap();
+        assert_eq!(suspect(&exe).unwrap().exe, native);
     }
 
     #[test]

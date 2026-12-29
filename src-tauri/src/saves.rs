@@ -361,7 +361,7 @@ pub fn may_be_a_mod(file: &str, system: &Path) -> bool {
     static KNOWN: LazyLock<Regex> = LazyLock::new(|| {
         // The runner and its parts, graphics drivers and programs that draw over games. Loaders are in nearly every report.
         Regex::new(
-            r"(?i)^(?:larp|vodka|shadder|suspect-image-|victory-suspect|sdl\d|d3d|dx|sl\.|nvngx|nvwgf|nvapi|nvoglv|nvgpucomp|nvmemmap|nvcuda|nvppe|nvldumd|nvrtum|amdxc|amdxn|amd_|amdihk|atiu|atidx|aticfx|igd|igc|igx|intel|libxess|xess|msvc|vcruntime|ucrt|concrt|gameoverlay|rtss|discord|graphics-hook|steam|eos|vise_core\.|vicehook\.)",
+            r"(?i)^(?:larp|vodka|shadder|suspect-image-|suspect-classic|suspect-native|victory-suspect|sdl\d|d3d|dx|sl\.|nvngx|nvwgf|nvapi|nvoglv|nvgpucomp|nvmemmap|nvcuda|nvppe|nvldumd|nvrtum|amdxc|amdxn|amd_|amdihk|atiu|atidx|aticfx|igd|igc|igx|intel|libxess|xess|msvc|vcruntime|ucrt|concrt|gameoverlay|rtss|discord|graphics-hook|steam|eos|vise_core\.|vicehook\.)",
         )
         .unwrap()
     });

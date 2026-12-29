@@ -41,13 +41,13 @@ fn mark(runner: &str) -> char {
     }
 }
 
-static FORKS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\bvodka[\s_-]*(?:rdna|biscuit|like|based|compatible)\b|\b(?:vodka|shadder|larp|victory-suspect)[\w-]*\.exe\b|\bvodka(?:[\s_-]*continued)?(?:['’]s|[\s_-]+(?:folder|patcher|install\w*|log|launcher['’]s))\b"));
+static FORKS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\bvodka[\s_-]*(?:rdna|biscuit|like|based|compatible)\b|\b(?:vodka|shadder|larp|victory-suspect|suspect-classic|suspect-native)[\w-]*\.exe\b|\bvodka(?:[\s_-]*continued)?(?:['’]s|[\s_-]+(?:folder|patcher|install\w*|log|launcher['’]s))\b"));
 /// Before `VODKA`, whose word is part of this name.
 static CONTINUED: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\bvodka[\s_-]*continued\b"));
 static VODKA: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\bvodka\b"));
 static SHADDER: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\bshadder\b"));
 /// Only by its full name: police mods are full of suspects.
-static SUSPECT: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\bvictory[\s_-]?suspect\b"));
+static SUSPECT: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\bvictory[\s_-]?suspect\b|\bsuspect[\s_-](?:classic|native)\b"));
 static LONG_LMB: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\blarp[\s_-]?more[\s_-]?better\b(?:\s*\(LMB\))?"));
 static SHORT_LMB: LazyLock<Regex> = LazyLock::new(|| re(r"\bLMB\b"));
 /// LMB is also the left mouse button.

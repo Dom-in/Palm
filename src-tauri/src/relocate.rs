@@ -334,7 +334,7 @@ pub fn plan(old_dir: &Path, new_dir: &Path, old: Option<&Runner>, records: &[Rec
     let key = |p: &Path| p.to_string_lossy().replace('/', "\\").to_lowercase();
     let mut missing = 0;
     let staying: std::collections::HashSet<String> = mine.iter().filter(|r| stays_behind(r, new_dir, records)).flat_map(|r| &r.files).filter_map(|f| f.locate()).map(|(at, _)| key(&at)).collect();
-    let suspect = new_dir.join("victory-suspect.exe").is_file();
+    let suspect = runner::is_suspect_dir(new_dir);
     // What the tracked mods own, wherever it is parked.
     for r in mine.iter().filter(|r| !stays_behind(r, new_dir, records)) {
         let part = if is_loader(r) { Part::Loaders } else { Part::Mods };

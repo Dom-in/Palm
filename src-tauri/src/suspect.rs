@@ -50,7 +50,8 @@ pub fn foreign(dir: &Path) -> Option<(String, Option<String>)> {
 }
 
 fn engines(home: &Path) -> Vec<PathBuf> {
-    fs::read_dir(home.join("versions")).into_iter().flatten().flatten().map(|e| e.path()).filter(|d| runner::is_suspect_dir(d)).collect()
+    let classic = fs::read_dir(home.join("versions")).into_iter().flatten().flatten().map(|e| e.path());
+    classic.chain([home.join("native").join("native")]).filter(|d| runner::is_suspect_dir(d)).collect()
 }
 
 /// Turn the launcher's menu switch. Everything else in its settings stays.
@@ -93,12 +94,46 @@ pub fn settle(home: &Path, managed: &dyn Fn(&Path) -> bool) -> Result<()> {
         for m in marks(dir, ASIDE) {
             fs::rename(&m, m.with_extension("")).with_context(|| format!("Moving {}", m.display()))?;
         }
-        if was.menu && !all.iter().any(|d| managed(d)) {
+        if was.menu && !runner::renamed_suspect(home) && !all.iter().any(|d| managed(d)) {
             set_menu(home, true)?;
         }
         fs::remove_file(dir.join(OURS))?;
     }
     Ok(())
+}
+
+/// The home of Suspect that `path` lies in, before and after its launcher gave the folder its new name in 3.0. It
+/// notes the old one, so a folder that only looks like it is left alone.
+pub fn renamed(path: &Path) -> Option<(PathBuf, PathBuf)> {
+    let old = path.ancestors().find(|d| d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("VIctorySuspect")))?;
+    let new = old.with_file_name("Suspect");
+    let note = fs::read_to_string(new.join("launcher").join("home-moved.txt")).ok()?;
+    let same = note.lines().next().is_some_and(|l| Path::new(l.trim()).as_os_str().eq_ignore_ascii_case(old));
+    (same && !old.exists()).then(|| (old.to_path_buf(), new))
+}
+
+/// Every path below `old` in this JSON, as a value or a key, now below `new`. True: something changed.
+pub fn repoint(json: &mut Value, old: &Path, new: &Path) -> bool {
+    let to = |s: &str| {
+        let p = Path::new(s);
+        let at = if p.as_os_str().eq_ignore_ascii_case(old) { new.to_path_buf() } else { new.join(crate::relocate::under(p, old)?) };
+        Some(at.to_string_lossy().into_owned())
+    };
+    match json {
+        Value::String(s) => to(s).map(|n| *s = n).is_some(),
+        Value::Array(all) => all.iter_mut().fold(false, |c, v| repoint(v, old, new) | c),
+        Value::Object(map) => {
+            let mut changed = false;
+            for (k, mut v) in std::mem::take(map) {
+                changed |= repoint(&mut v, old, new);
+                let now = to(&k);
+                changed |= now.is_some();
+                map.insert(now.unwrap_or(k), v);
+            }
+            changed
+        }
+        _ => false,
+    }
 }
 
 /// Something wrong with VISE in Suspect. The page has the sentence for each `id`.
@@ -141,7 +176,7 @@ pub fn check(r: &Runner, here: &[&Record]) -> Vec<Check> {
         if config.menu || !marks(dir, "").is_empty() {
             add("switch", "", "", "");
         }
-    } else {
+    } else if !runner::renamed_suspect(&home) {
         // The launcher's note of what its last start could not do, for "<version> on".
         let note = fs::read_to_string(home.join("launcher").join("menu-problem.txt")).unwrap_or_default();
         let of = format!("{} on", dir.file_name().unwrap_or_default().to_string_lossy());

@@ -645,7 +645,22 @@ impl Library {
             .iter()
             .map(|f| Ok(RecFile { path: runner::toggled_path(&f.path, f.slot, true)?, sha256: fsx::sha256_file(&f.path)?, slot: Some(f.slot), backup: None, game: false }))
             .collect::<Result<Vec<_>>>()?;
-        let needs = if found.iter().all(|f| f.slot == Slot::Native) { vec![] } else { vec!["vise".into()] };
+        let needs: Vec<String> = if found.iter().all(|f| f.slot == Slot::Native) { vec![] } else { vec!["vise".into()] };
+        // More files of a mod that is in the list already join it: refused, they would be offered again for ever.
+        let mut records = self.load()?;
+        for f in &files {
+            ensure!(!records.iter().any(|x| x.owns(&f.path)), "Palm already tracks {}", f.path.display());
+        }
+        if let Some(rec) = records.iter_mut().find(|x| x.info.uid == info.uid && x.runner_dir == r.dir) {
+            rec.files.extend(files);
+            rec.needs.extend(needs.into_iter().filter(|n| !rec.needs.contains(n)).collect::<Vec<_>>());
+            rec.keep |= keep;
+            rec.self_built |= keep;
+            rec.updated_at = now();
+            let out = rec.clone();
+            self.save(&records)?;
+            return Ok(out);
+        }
         self.adopt_files(r, files, found[0].name.clone(), info, version, keep, None, needs)
     }
 
@@ -1139,7 +1154,12 @@ mod tests {
         let info = ModInfo { uid: "github:a/c".into(), name: "C".into(), ..Default::default() };
         let rec = f.lib.adopt(&r, &found, info.clone(), None, true).unwrap();
         assert_eq!((rec.files.len(), rec.keep, rec.self_built, rec.needs.as_slice()), (2, true, true, ["vise".to_string()].as_slice()));
-        assert!(f.lib.adopt(&r, &found, info, None, false).is_err(), "already managed");
+        assert!(f.lib.adopt(&r, &found, info.clone(), None, false).is_err(), "already managed");
+        // Another file of it, found later, joins the mod. It used to be refused and offered again for ever.
+        fs::write(f.p("mods/c.asi"), "MZ").unwrap();
+        let more: Vec<FoundMod> = runner::scan(&r).into_iter().filter(|m| m.name == "c.asi").collect();
+        let all = f.lib.adopt(&r, &more, info, None, false).unwrap();
+        assert_eq!((all.id == rec.id, all.files.len(), all.keep, f.lib.load().unwrap().len()), (true, 3, true, 1));
     }
 
     #[test]

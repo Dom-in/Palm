@@ -389,6 +389,28 @@ impl App {
         }
         Ok(())
     }
+    /// Suspect 3 gave its folder another name, with everything in it. Whatever Palm noted by the old one gets the new one.
+    fn follow_name(&self) -> Result<()> {
+        let set = self.settings();
+        let all = set.runner_exe.iter().chain(set.targets.iter().map(|t| &t.exe));
+        let Some((old, new)) = all.filter_map(|e| crate::suspect::renamed(e)).next() else { return Ok(()) };
+        let files = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>();
+        let sets = files(&self.data.join("backups")).into_iter().map(|d| d.join("set.json"));
+        let saves = files(&self.data.join("saves")).into_iter().map(|d| d.join("copy.json"));
+        let own = files(&self.data).into_iter().filter(|p| p.extension().is_some_and(|e| e == "json") && !p.ends_with("settings.json"));
+        for file in sets.chain(saves).chain(own).filter(|p| p.is_file()) {
+            let Ok(mut json) = fsx::read_json::<serde_json::Value>(&file) else { continue };
+            if crate::suspect::repoint(&mut json, &old, &new) {
+                fsx::write_json(&file, &json)?;
+            }
+        }
+        // Last, so that a run that was cut off starts over.
+        let mut json = serde_json::to_value(&set)?;
+        crate::suspect::repoint(&mut json, &old, &new);
+        self.save_settings(serde_json::from_value(json)?)?;
+        self.say(&format!("Suspect's folder is now {}, so Palm follows it", new.display()));
+        Ok(())
+    }
     /// LMB's launcher starts the engine beside it once its setup made one, and the one in `bin` before that or when
     /// the new one was taken away. Each has its mods beside itself. Palm goes along at once, because mods beside
     /// the other engine do not load; `relocate::offer` then offers to take them along. True: `set` changed.
@@ -782,6 +804,9 @@ pub(crate) fn status_now(s: &App) -> serde_json::Value {
 }
 
 fn boot_now(s: &App) -> Boot {
+    if let Err(e) = s.follow_name() {
+        say(&s.data, &format!("Palm could not follow Suspect's folder to its new name: {e:#}"));
+    }
     // A move that can still be undone keeps both versions as they are.
     if !s.data.join(MOVED).is_file()
         && let Err(e) = s.follow()
@@ -1220,7 +1245,18 @@ pub(crate) async fn download_now(s: &App, uid: String, mut tag: Option<String>, 
     }
     if let Some(page) = sources::page(&s.net, &m, false).await {
         // The list may have neither the version nor the description; both are needed from here on.
-        let page = page.map_err(text)?;
+        let page = match page {
+            Ok(p) => p,
+            // The site turns programs away. The user can still open the page and download there.
+            Err(e) if sources::by_hand(&m.source) && e.to_string().contains("answered with error 403") => {
+                if let Some(why) = policy::refused(&m) {
+                    return Err(why.into());
+                }
+                s.say(&format!("Download {uid} ({}): left to the user, its page could not be read: {e:#}", m.source));
+                return Ok(Started { id: None, manual: Some("The site lets people download, but not programs.".into()), site: true });
+            }
+            Err(e) => return Err(text(e)),
+        };
         if let Some(why) = policy::refused(&ModInfo { summary: page.about, ..m.clone() }) {
             return Err(why.into());
         }
@@ -4385,6 +4421,33 @@ mod tests {
         for file in [include_str!("app.rs"), include_str!("../../src/install.ts")] {
             assert!(file.lines().any(|l| l.contains(words) && !l.contains("let words")));
         }
+    }
+
+    #[test]
+    fn palm_follows_suspects_folder_to_its_new_name() {
+        let t = tempfile::tempdir().unwrap();
+        let (old, new) = (t.path().join("VIctorySuspect"), t.path().join("Suspect"));
+        let exe = runner::tests::suspect_install(&old, "v2.4.0", "suspect.toml", 100);
+        std::fs::create_dir_all(old.join("mods")).unwrap();
+        std::fs::write(old.join("mods/N.asi"), "MZ").unwrap();
+        let app = App::open(t.path().join("data"), true, &|| Box::new(|_| {})).unwrap();
+        app.save_settings(Settings { runner_exe: Some(exe.clone()), ..app.settings() }).unwrap();
+        let r = app.runner().unwrap().unwrap();
+        let info = ModInfo { uid: "github:a/n".into(), name: "N".into(), ..Default::default() };
+        app.library.adopt(&r, &runner::scan(&r), info, None, false).unwrap();
+        let copy = app.data.join("saves/1/copy.json");
+        fsx::write_json(&copy, &serde_json::json!({ "from": [old.join("data/saves")] })).unwrap();
+        std::fs::rename(&old, &new).unwrap();
+        app.follow_name().unwrap();
+        assert_eq!(app.settings().runner_exe, Some(exe.clone()), "gone, but nothing says it was renamed");
+        std::fs::create_dir_all(new.join("launcher")).unwrap();
+        std::fs::write(new.join("launcher/home-moved.txt"), format!("{}\n2026-12-28\n", old.display())).unwrap();
+        app.follow_name().unwrap();
+        assert!(std::fs::read_to_string(&copy).unwrap().contains("Suspect") && !std::fs::read_to_string(&copy).unwrap().contains("VIctory"));
+        let rec = app.library.load().unwrap().remove(0);
+        let dir = new.join("versions").join("v2.4.0");
+        assert_eq!(app.settings().runner_exe, Some(dir.join("victory-suspect.exe")));
+        assert_eq!((rec.state(), rec.runner_dir), (library::State::On, dir));
     }
 
     #[test]

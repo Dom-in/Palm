@@ -181,6 +181,8 @@ pub fn list(r: &Runner) -> Found {
     let mut keys = vec![];
     if r.is_vodka {
         keys.extend(VODKA.iter().map(|(key, action, needs)| RunnerKey { key: (*key).into(), action: (*action).into(), built_in: true, off: *needs && !on }));
+    } else if runner::is_suspect_native(&r.exe) {
+        keys.push(RunnerKey { key: "F1".into(), action: SUSPECT[0].2.into(), built_in: true, off: false });
     } else if r.name == runner::SUSPECT {
         let text = file.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
         let set = runner::toml_section(&text, "suspect");

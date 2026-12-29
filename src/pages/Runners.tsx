@@ -16,7 +16,7 @@ const KINDS: [name: string, file: RegExp | null, hint: string, test?: boolean][]
   ["Shadder", /[\\/]shadder[^\\/]*engine[^\\/]*\.exe$/i, en("Choose the engine exe inside Shadder's engine folder, not Shadder.exe.")],
   ["LMB", /[\\/]larp[^\\/]*\.exe$/i, en("larp-more-better. Choose larp-launcher.exe, or larp.exe.")],
   // Its launcher or its engine: Palm finds the one from the other.
-  ["Suspect", /[\\/]victory-suspect[^\\/]*\.exe$/i, en("Victory Suspect. Choose its launcher, VIctory-Suspect-Launcher.exe. Palm then finds the engine by itself and follows its updates.")],
+  ["Suspect", /[\\/](?:victory-)?suspect[^\\/]*\.exe$/i, en("Choose its launcher, Suspect-Launcher.exe. Up to 2.4 it was VIctory-Suspect-Launcher.exe. Palm then finds the engine by itself, Classic or Native, and follows its updates.")],
   ["Vodka Continued", CONTINUED, en("Carries on from the original Vodka. Choose vodka-continued-launcher.exe, or vodka-continued.exe.")],
   // The name the app gives a custom mod folder.
   ["Custom folder", null, en("For a runner Palm does not support. Palm copies mod files here, backs up what they replace, and can uninstall them. It cannot start the game, read saves or check mods here.")],

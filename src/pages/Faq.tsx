@@ -163,7 +163,7 @@ const HELP: { id: string; name: string; icon: ReactNode; list: Entry[] }[] = [
       {
         id: "suspect",
         q: en("What is Suspect?"),
-        a: en("Victory Suspect, another supported runner. Choose its launcher, VIctory-Suspect-Launcher.exe. Every version of Suspect has a folder of its own, and Palm follows its updates. Mods in the mods folder stay for every version. Mods for VISE lie in the version's folder, so Home offers to take them along after an update. VISE itself comes with Suspect. To use the newest VISE instead, press Let Palm manage it beside VISE in Settings, Foundations. Uninstall it there to go back."),
+        a: en("Another supported runner, called Victory Suspect up to 2.4. Choose its launcher, Suspect-Launcher.exe. Since 3.0 it has two engines, Classic and Native, and Palm uses the one its launcher starts. Mods in the mods folder stay for both and for every version. Mods for VISE lie beside the engine, so Home offers to take them along after an update or a change of engine. Suspect 3 no longer brings VISE: install it from Palm like any other mod. Up to 2.4, press Let Palm manage it beside VISE in Settings, Foundations, to use the newest VISE instead of Suspect's own."),
         go: [[en("Runners"), "runners"]],
       },
       {
