@@ -4,16 +4,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, VICEHOOK, VISE, type Assessed, type Blocked, type From, type Installed, type Item, type Review, type Word } from "./api";
 import { play } from "./sound";
-import { t, tr } from "./i18n";
+import { en, t, tr } from "./i18n";
 
 /** A failed install, for "Ask an AI". */
 export type Failed = { uid: string; name: string; tag?: string; error: string };
 
 export type Job = { phase: "start" | "download" | "verify" | "ask" | "install" | "done"; pct: number };
-export type Target = { key: string; name: string; tag?: string; asset?: string; from?: From };
-export type Ask = { name: string; review?: Review; manual?: string; site?: boolean; uid?: string; /** Nothing, or nothing good, is known about the runner in use. */ word?: Word; /** Windows Security blocked the download. */ blocked?: Blocked; /** It holds a program and the user has not allowed that. The path: a file of their own. The list: the mod can come without them. */ program?: { path?: string; list?: Assessed[] }; answer: (a: Answer) => void };
-/** Go on with this review, get VISE or another mod it needs first, use a file the user downloaded, say that the file is a program, leave its program out, or stop. */
-export type Answer = { token: string } | { path: string } | { dep: string; name: string } | "vise" | "go" | "program" | "without" | null;
+export type Target = { key: string; name: string; tag?: string; asset?: string; from?: From; /** Ask first which parts of it to install. */ parts?: boolean };
+export type Ask = { name: string; review?: Review; manual?: string; site?: boolean; uid?: string; /** Nothing, or nothing good, is known about the runner in use. */ word?: Word; /** Windows Security blocked the download. */ blocked?: Blocked; /** It holds a program and the user has not allowed that. The path: a file of their own. The list: the mod can come without them. */ program?: { path?: string; list?: Assessed[] }; /** Choose the parts to install, before anything else. */ parts?: boolean; /** The user changed something in the window, so this is the review from now on. */ changed?: (r: Review) => void; answer: (a: Answer) => void };
+/** Go on with this review, install it without these folders, get VISE or another mod it needs first, use a file the user downloaded, say that the file is a program, leave its program out, or stop. */
+export type Answer = { token: string } | { leave: string[] } | { path: string } | { dep: string; name: string } | "vise" | "go" | "program" | "without" | null;
 
 /** How to get the installed version of a mod once more: from Palm's own download, else from its source. Null: only the user can. */
 export function again({ record: r }: Installed, items: Item[]): Target | null {
@@ -30,6 +30,8 @@ export function again({ record: r }: Installed, items: Item[]): Target | null {
 
 class Cancelled extends Error {}
 
+const NO_PARTS = en("This version has no folders that can be left out.");
+
 /** What the core says when its last look, right before the install, finds something to decide. Word for word as in app.rs. */
 const DOUBT = "The check found a possible problem. Read it and confirm before installing.";
 
@@ -42,7 +44,7 @@ const alsoStopped = (why: string, names: string[]) => (names.length ? `${why.rep
 const whatBlocked = async (t: Target): Promise<Blocked> =>
   (await api.blocked(t.key).catch(() => null)) ?? { file: t.name, inner: [], threat: null, version: null, from: "", sha256: null, published: false, grade: "unnamed" };
 
-export function useInstaller(onInstalled: (name: string) => Promise<void>, fail: (text: string, failed: Failed) => void, fetchLoaders: () => boolean, doubt: (uid: string) => Word | null, kept: (name: string, program?: string) => void, reload: () => Promise<void>) {
+export function useInstaller(onInstalled: (name: string, added: string[]) => Promise<void>, fail: (text: string, failed: Failed) => void, fetchLoaders: () => boolean, doubt: (uid: string) => Word | null, kept: (name: string, program?: string) => void, reload: () => Promise<void>) {
   const [jobs, setJobs] = useState<Record<string, Job>>({});
   const [asks, setAsks] = useState<Ask[]>([]);
   /** Each install under way, with how it ends. */
@@ -212,7 +214,17 @@ export function useInstaller(onInstalled: (name: string) => Promise<void>, fail:
           set(t.key, { phase: "verify", pct: 1 });
           review = await api.choose(token, review.plan.variant, "auto", review.plan.replaceGame);
         }
+        if (t.parts && review.plan.parts.length) {
+          set(t.key, { phase: "ask", pct: 1 });
+          const a = await ask({ name: t.name, review, parts: true });
+          if (!a || typeof a === "string" || !("leave" in a)) return false;
+          set(t.key, { phase: "verify", pct: 1 });
+          review = await api.choose(token, review.plan.variant, "auto", review.plan.replaceGame, a.leave);
+        } else if (t.parts && (!review.plan.variants.length || review.plan.variant !== null)) {
+          throw new Error(NO_PARTS);
+        }
         let accepted = false;
+        let added: string[] = [];
         const fetched = new Set<string>();
         for (;;) {
           while (review.report.verdict !== "green" && !accepted) {
@@ -222,7 +234,7 @@ export function useInstaller(onInstalled: (name: string) => Promise<void>, fail:
             const need = fixes.includes("vise") ? "vise" : fixes.includes("vicehook") ? "vicehook" : "";
             const auto = need && fetchLoaders() && !fetched.has(need);
             if (auto) fetched.add(need);
-            const a: Answer = auto ? (need === "vise" ? "vise" : { dep: VICEHOOK, name: "ViceHook" }) : await ask({ name: t.name, review });
+            const a: Answer = auto ? (need === "vise" ? "vise" : { dep: VICEHOOK, name: "ViceHook" }) : await ask({ name: t.name, review, changed: (r) => (review = r) });
             if (!a) return false;
             if (a === "vise" || (typeof a !== "string" && "dep" in a)) {
               const dep = a === "vise" ? { key: VISE, name: "VISE" } : { key: a.dep, name: a.name };
@@ -241,7 +253,7 @@ export function useInstaller(onInstalled: (name: string) => Promise<void>, fail:
           }
           set(t.key, { phase: "install", pct: 0 });
           try {
-            await api.install(token, accepted);
+            added = await api.install(token, accepted).then((r) => review.plan.parts.filter((p) => p.new && !r.leftOut.includes(p.dir)).map((p) => p.dir));
             break;
           } catch (e) {
             if (String(e).startsWith("Windows Security")) {
@@ -263,7 +275,7 @@ export function useInstaller(onInstalled: (name: string) => Promise<void>, fail:
         // A setup program has to run again for each version. Other programs only need the word once.
         const program = plan.alone ? targets.find((_, i) => /\.(exe|msi|msix|scr|com|pif)$/i.test(plan.files[i].rel)) : undefined;
         if (program && (!installed || /setup|install/i.test(program.split(/[\\/]/).pop()!))) kept(t.name, program);
-        await onInstalled(t.name);
+        await onInstalled(t.name, added);
         await new Promise((r) => setTimeout(r, 1600));
         ok = true;
         return true;

@@ -436,7 +436,7 @@ pub(crate) fn place(file: &str, all: &[(String, u64)]) -> &'static str {
     let mod_file = |f: &str| [".asi", ".luau", ".rpf", ".dll"].iter().any(|e| f.to_ascii_lowercase().ends_with(e));
     if !all.iter().any(|(f, _)| mod_file(f)) {
         "alone"
-    } else if file.to_ascii_lowercase().split(['/', '\\']).rev().skip(1).any(|d| ["mods", "plugins", "scripts"].contains(&d)) {
+    } else if file.to_ascii_lowercase().split(['/', '\\']).rev().skip(1).any(|d| ["mods", "plugins", "scripts", "packages"].contains(&d)) {
         "inside"
     } else {
         "beside"

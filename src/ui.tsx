@@ -292,7 +292,7 @@ export function RunList({ words }: { words: Word[] }) {
 }
 
 const LEVEL = {
-  block: { icon: Ban, name: en("Conflict") },
+  block: { icon: Ban, name: en("Problem") },
   warn: { icon: TriangleAlert, name: en("Possible problem") },
   unknown: { icon: CircleHelp, name: en("Not known") },
   pass: { icon: Check, name: en("Checked") },
@@ -308,9 +308,10 @@ const BASIS = {
 /** Finding nothing wrong is not the same as working, so only testers' word turns this green. */
 const proven = (r: Report) => r.findings.some((f) => f.level === "pass" && f.basis === "testers");
 
+/** What is wrong, by name: a missing loader or a wrong folder is no conflict. */
 export const verdictText = (r: Report) =>
   r.verdict === "red"
-    ? t("Conflict found")
+    ? tr(r.findings.find((f) => f.level === "block")?.title)
     : r.verdict === "yellow"
       ? t("Potential issues")
       : proven(r)

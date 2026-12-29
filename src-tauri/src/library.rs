@@ -53,6 +53,12 @@ pub struct Record {
     /// Another repository updates come from, such as a fork.
     #[serde(default)]
     pub update_from: Option<ModInfo>,
+    /// Folders of the mod the user left out. Updates leave them out too.
+    #[serde(default)]
+    pub left_out: Vec<String>,
+    /// All folders there were to choose from then, to notice new ones. Empty when nothing was left out.
+    #[serde(default)]
+    pub parts: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -102,7 +108,7 @@ impl RecFile {
         self.backup.clone().filter(|b| b.exists())
     }
     fn parked(&self) -> Vec<PathBuf> {
-        let mut out = Vec::new();
+        let mut out: Vec<PathBuf> = runner::package_form(&self.path, false).into_iter().collect();
         if let Some(slot) = self.slot {
             out.extend(runner::toggled_path(&self.path, slot, false));
             // Where Palm parked a script in LMB before it used LMB's own folder.
@@ -175,7 +181,11 @@ impl Record {
     }
     pub fn owns(&self, path: &Path) -> bool {
         let k = key(path);
-        self.files.iter().any(|f| key(&f.path) == k || f.parked().iter().any(|p| key(p) == k))
+        let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+        let n = name(path);
+        // Parked, a file keeps its name but for an ending. Looking for the parked places of all others takes long.
+        let alike = |f: &RecFile| Some(name(&f.path)).is_some_and(|o| o.starts_with(&n) || n.starts_with(&o));
+        self.files.iter().any(|f| key(&f.path) == k || (alike(f) && f.parked().iter().any(|p| key(p) == k)))
     }
     /// Files that differ from what Palm installed. Settings files and game archives change for other reasons.
     pub fn changed(&self) -> Vec<PathBuf> {
@@ -221,7 +231,7 @@ pub fn option_files(rec: &Record) -> Vec<PathBuf> {
     let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
     // `native_input.dll` keeps its options in `native-input.ini`.
     let stem = |p: &Path| p.file_stem().unwrap_or_default().to_string_lossy().to_lowercase().replace(['-', ' '], "_");
-    let opts = |p: &Path| is_settings(p) && !name(p).ends_with(".txt") && name(p) != "mod.json" && name(p) != "vise-bundle.json";
+    let opts = |p: &Path| is_settings(p) && !name(p).ends_with(".txt") && name(p) != "mod.json" && !runner::is_package(p) && name(p) != "vise-bundle.json";
     let mut out: Vec<PathBuf> = rec.files.iter().filter(|f| !f.game && opts(&f.path) && f.path.is_file()).map(|f| f.path.clone()).collect();
     for f in rec.files.iter().filter(|f| f.slot.is_some()) {
         // Beside it, or in a folder next to it: plugins\ExtendedShops.asi writes plugins\ExtendedShops\ExtendedShops.ini,
@@ -325,11 +335,15 @@ pub fn share_hook(plan: &mut Plan, stage: &Path, r: &Runner, records: &[Record],
 /// all there already is a second copy of that mod, which stays a conflict.
 fn share_same(plan: &mut Plan, stage: &Path, r: &Runner, records: &[Record], uid: &str) -> Result<()> {
     let mut same = vec![];
+    // Two mods may each bring a readme or notices to the same folder. The one that is there stays.
+    let mut papers = vec![];
     for (i, f) in plan.files.iter().enumerate().filter(|(_, f)| f.root != Root::Game && f.slot.is_none() && !is_hook(Path::new(&f.rel))) {
         let to = fsx::join_checked(if f.root == Root::Native { &r.native_dir } else { &r.dir }, &f.rel)?;
         let owner = records.iter().find(|o| runner::same_path(&o.runner_dir, &r.dir) && o.owns(&to));
         if owner.is_some_and(|o| o.info.uid != uid) && to.is_file() && fsx::sha256_file(&stage.join(&f.src))? == fsx::sha256_file(&to)? {
             same.push((i, to));
+        } else if owner.is_some_and(|o| o.info.uid != uid) && crate::plan::is_paper(&f.rel) {
+            papers.push(f.src.clone());
         }
     }
     if same.len() < plan.files.len() {
@@ -338,6 +352,10 @@ fn share_same(plan: &mut Plan, stage: &Path, r: &Runner, records: &[Record], uid
             // Relative to the runner, so it still fits after the runner moves.
             plan.shared.push(to.strip_prefix(&r.dir).unwrap_or(&to).to_string_lossy().into_owned());
         }
+    }
+    if papers.len() < plan.files.len() {
+        plan.files.retain(|f| !papers.contains(&f.src));
+        plan.skipped.extend(papers.into_iter().map(|p| (p, "Another mod has a readme or notice in the same place. The mod works without it.".into())));
     }
     Ok(())
 }
@@ -465,7 +483,10 @@ impl Library {
             let to = match &here {
                 Some((at, false)) => at.clone(),
                 // Also when the new version's file has another name.
-                None if was_off && !path.exists() => f.slot.map_or(Ok(path.clone()), |s| runner::toggled_path(path, s, false))?,
+                None if was_off && !path.exists() => match f.slot {
+                    Some(s) => runner::toggled_path(path, s, false)?,
+                    None => runner::package_form(path, false).unwrap_or_else(|| path.clone()),
+                },
                 _ => path.clone(),
             };
             for d in to.ancestors().skip(1).take_while(|d| !d.exists()) {
@@ -524,6 +545,8 @@ impl Library {
             keep: old.as_ref().is_some_and(|o| o.keep && !o.self_built),
             self_built: false,
             update_from: old.as_ref().and_then(|o| o.update_from.clone()),
+            left_out: job.plan.left_out.clone(),
+            parts: job.plan.parts.iter().filter(|_| !job.plan.left_out.is_empty()).map(|p| p.dir.clone()).collect(),
         };
         self.store.run(&change, &label, changes, progress, |steps| {
             for s in steps {
@@ -604,11 +627,14 @@ impl Library {
                 o.dirs.push(d.clone());
             }
         }
+        // The folders of a package that is off.
+        let parked: Vec<PathBuf> = rec.files.iter().filter_map(|f| f.locate().filter(|(_, on)| !on).and_then(|_| runner::package_form(&f.path, false))).flat_map(|p| p.ancestors().skip(1).take_while(|d| !d.ends_with("packages")).map(Path::to_path_buf).collect::<Vec<_>>()).collect::<HashSet<_>>().into_iter().collect();
         let change = new_id();
         self.store.run(&change, &format!("Uninstall {}", rec.info.name), changes, progress, |_| {
             self.tag_set(&change, &rec)?;
             self.save(&records)
         })?;
+        prune(&parked);
         prune(&rec.dirs);
         Ok(kept)
     }
@@ -628,7 +654,7 @@ impl Library {
                 Ok(to) => done.push((at, to)),
                 Err(e) => {
                     for (from, to) in done.iter().rev() {
-                        let _ = fsx::rename_new(to, from);
+                        let _ = runner::toggle_back(from, to);
                     }
                     return Err(e.context("Nothing was changed"));
                 }
@@ -641,10 +667,17 @@ impl Library {
     /// their checksums match a release; `keep` is set for a changed or self-built copy.
     pub fn adopt(&self, r: &Runner, found: &[FoundMod], info: ModInfo, version: Option<String>, keep: bool) -> Result<Record> {
         ensure!(!found.is_empty(), "Choose a file first");
-        let files = found
-            .iter()
-            .map(|f| Ok(RecFile { path: runner::toggled_path(&f.path, f.slot, true)?, sha256: fsx::sha256_file(&f.path)?, slot: Some(f.slot), backup: None, game: false }))
-            .collect::<Result<Vec<_>>>()?;
+        let mut files = Vec::new();
+        for f in found {
+            let file = |path: &Path, slot| Ok::<_, anyhow::Error>(RecFile { path: runner::toggled_path(path, f.slot, true)?, sha256: fsx::sha256_file(path)?, slot, backup: None, game: false });
+            files.push(file(&f.path, Some(f.slot))?);
+            // The rest of a package goes along with its manifest.
+            if let Some(dir) = f.path.parent().filter(|_| runner::is_package(&f.path)) {
+                for p in fsx::walk(dir)?.into_iter().map(|rel| dir.join(rel)).filter(|p| *p != f.path) {
+                    files.push(file(&p, None)?);
+                }
+            }
+        }
         let needs: Vec<String> = if found.iter().all(|f| f.slot == Slot::Native) { vec![] } else { vec!["vise".into()] };
         // More files of a mod that is in the list already join it: refused, they would be offered again for ever.
         let mut records = self.load()?;
@@ -699,6 +732,8 @@ impl Library {
             keep,
             self_built: keep,
             update_from: None,
+            left_out: vec![],
+            parts: vec![],
         };
         records.push(rec.clone());
         self.save(&records)?;
@@ -1233,6 +1268,56 @@ mod tests {
         assert_eq!(f.read("mods/ViceHook.dll"), "MZ hook");
         f.lib.uninstall(&b.id, false, &|_, _, _| {}).unwrap();
         assert_eq!(f.snapshot(), before);
+    }
+
+    #[test]
+    fn a_readme_in_another_mods_place_does_not_stop_the_install() {
+        let mut f = Fx::new();
+        f.install("a", &[("scripts/a.luau", "a"), ("scripts/lib/notices.txt", "of a")]).unwrap();
+        let b = f.install("b", &[("scripts/b.luau", "b"), ("scripts/lib/notices.txt", "of b")]).unwrap();
+        assert_eq!((b.files.len(), f.read("scripts/lib/notices.txt")), (1, "of a".into()));
+        assert!(f.install("c", &[("scripts/c.luau", "c"), ("scripts/lib/a.txt", "")]).is_ok());
+        assert!(f.install("d", &[("scripts/d.luau", "d"), ("scripts/lib/a.txt", "data")]).is_err(), "other text may be data");
+    }
+
+    #[test]
+    fn a_package_is_installed_switched_updated_and_removed_as_one() {
+        let mut f = Fx::new();
+        let before = f.snapshot();
+        let json = r#"{"schema": "vise.mod.v1", "id": "shop"}"#;
+        let v1 = [("packages/shop/vise.mod.json", json), ("packages/shop/scripts/main.luau", "1"), ("packages/shop/scripts/old.luau", "1")];
+        // Palm used to take packages apart. The update puts that right.
+        let flat = f.install("shop", &[("scripts/main.luau", "1"), ("scripts/old.luau", "1")]).unwrap();
+        assert_eq!(flat.files.len(), 2);
+        let a = f.install("shop", &v1).unwrap();
+        assert!(!f.p("scripts/main.luau").exists() && f.p("packages/shop/scripts/main.luau").exists());
+        // Another package has a main.luau of its own.
+        let other = f.install("atm", &[("packages/atm/vise.mod.json", &json.replace("shop", "atm")), ("packages/atm/scripts/main.luau", "2")]).unwrap();
+        f.lib.uninstall(&other.id, false, &|_, _, _| {}).unwrap();
+
+        f.lib.set_enabled(&a.id, false).unwrap();
+        assert!(!f.p("packages/shop").exists() && f.p("packages/.disabled/shop/scripts/main.luau").exists());
+        assert_eq!(f.lib.load().unwrap()[0].state(), State::Off);
+        // Updated while off it stays off, also its new files.
+        let b = f.install("shop", &[("packages/shop/vise.mod.json", json), ("packages/shop/scripts/main.luau", "2"), ("packages/shop/scripts/lib/new.luau", "2")]).unwrap();
+        assert!(!f.p("packages/shop/vise.mod.json").exists() && !f.p("packages/shop/scripts/lib/new.luau").exists());
+        assert_eq!(f.read("packages/.disabled/shop/scripts/lib/new.luau"), "2");
+        assert!(!f.p("packages/.disabled/shop/scripts/old.luau").exists());
+        f.lib.set_enabled(&b.id, true).unwrap();
+        assert_eq!((f.read("packages/shop/scripts/main.luau"), f.lib.load().unwrap()[0].state()), ("2".into(), State::On));
+        f.lib.set_enabled(&b.id, false).unwrap();
+        f.lib.uninstall(&b.id, false, &|_, _, _| {}).unwrap();
+        assert_eq!(f.snapshot(), before);
+        assert!(!f.p("packages/.disabled/shop").exists());
+
+        // One put there by hand is managed with all its files.
+        fs::create_dir_all(f.p("packages/hand/scripts")).unwrap();
+        fs::write(f.p("packages/hand/vise.mod.json"), json).unwrap();
+        fs::write(f.p("packages/hand/scripts/main.luau"), "h").unwrap();
+        let r = f.runner();
+        let found = runner::scan(&r).into_iter().find(|m| m.name == "hand").unwrap();
+        let rec = f.lib.adopt(&r, &[found], ModInfo { uid: "local:hand".into(), name: "hand".into(), ..Default::default() }, None, false).unwrap();
+        assert_eq!((rec.files.len(), rec.needs), (2, vec!["vise".to_string()]));
     }
 
     #[test]

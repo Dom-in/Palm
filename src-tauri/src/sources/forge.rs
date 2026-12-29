@@ -81,7 +81,7 @@ fn judge(name: &str) -> (Option<String>, i32) {
     if OTHER_GAME.is_match(&n) {
         return (Some("For a different game".into()), -75);
     }
-    if has(&["-sdk", "_sdk", "source", "-src", "symbols", "developer"]) {
+    if has(&["-sdk", "_sdk", "source", "-src", "symbols", "developer", "build-assets", "build_assets"]) {
         return (Some("For mod makers".into()), -70);
     }
     if n.starts_with("vise-manager") {
@@ -401,6 +401,7 @@ mod tests {
             "VISE-Runner-Bundle-1.0.0-windows-x64.zip"
         );
         assert_eq!(best(&["mktrainervi.dll", "MKTrainerV0.1.1.zip"]).unwrap(), "MKTrainerV0.1.1.zip");
+        assert_eq!(best(&["PandaMart-v8-build-assets.zip", "PandaMart-v8.zip"]).unwrap(), "PandaMart-v8.zip");
         assert_eq!(best(&["LeonidaPatrolLauncher.exe"]), None);
         assert_eq!(best(&["OpenSix-ASI-Loader-GTAV-0.3.0.zip"]), None);
         assert!(best(&["gtavi-tools.zip"]).is_some());

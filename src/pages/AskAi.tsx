@@ -27,7 +27,7 @@ function request(c: AiCase, ctx: AiContext, boot: Boot) {
   if (c.findings?.length) {
     out.push("", `## ${t("What Palm's check found")}`);
     for (const f of c.findings) {
-      out.push(`- ${f.level === "block" ? t("Conflict") : t("Possible problem")}: ${tr(f.title)}. ${tr(f.detail)}${f.mods.length ? ` (${f.mods.join(", ")})` : ""}`);
+      out.push(`- ${f.level === "block" ? t("Problem") : t("Possible problem")}: ${tr(f.title)}. ${tr(f.detail)}${f.mods.length ? ` (${f.mods.join(", ")})` : ""}`);
       if (f.advice) out.push(`  ${t("What to do:")} ${tr(f.advice)}`);
     }
   }

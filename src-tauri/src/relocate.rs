@@ -353,7 +353,7 @@ pub fn plan(old_dir: &Path, new_dir: &Path, old: Option<&Runner>, records: &[Rec
     let own_tools = runner::lmb_home(old_dir).is_some_and(|h| runner::same_path(&h, old_dir));
     // The folders mods live in: whatever else is there belongs to some mod, or to the user.
     // `profiles` and `tools` are VISE's own: without its profile it does not load.
-    let mut dirs: Vec<PathBuf> = ["mods", "plugins", "scripts", "profiles", "tools"].iter().filter(|d| **d != "tools" || !own_tools).map(|d| old_dir.join(d)).collect();
+    let mut dirs: Vec<PathBuf> = ["mods", "plugins", "scripts", "packages", "profiles", "tools"].iter().filter(|d| **d != "tools" || !own_tools).map(|d| old_dir.join(d)).collect();
     if let Some(r) = old {
         dirs.extend(r.native_dirs.iter().cloned());
         dirs.extend(r.vise.iter().flat_map(|v| [r.dir.join(&v.plugins), r.dir.join(&v.scripts)]));

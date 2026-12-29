@@ -310,13 +310,13 @@ pub fn picked(exe: PathBuf, local: &Path) -> Result<(PathBuf, Option<PathBuf>)> 
 
 /// Vodka is discontinued and set up as a custom runner. Palm still knows its layout, so for a folder that
 /// holds it that is used: as a plain folder, native mods would land beside vodka.exe, where nothing loads them.
-/// Vodka Continued has the same layout, and comes first where both lie together.
+/// Vodka Continued and Tequila have the same layout, and come first where they lie beside it.
 pub fn vodka_in(dir: &Path) -> Option<PathBuf> {
     if !is_custom(dir) {
         return None;
     }
-    let mut all: Vec<PathBuf> = fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(|p| matches!(kind(p), Some("Vodka" | CONTINUED)) && is_runner_name(&p.file_name().unwrap_or_default().to_string_lossy()) && p.is_file()).collect();
-    all.sort_by_key(|p| (kind(p) == Some(CONTINUED), p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("vodka.exe")), p.clone()));
+    let mut all: Vec<PathBuf> = fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(|p| matches!(kind(p), Some("Vodka" | CONTINUED | TEQUILA)) && is_runner_name(&p.file_name().unwrap_or_default().to_string_lossy()) && p.is_file()).collect();
+    all.sort_by_key(|p| (kind(p) != Some("Vodka"), p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("vodka.exe")), p.clone()));
     all.pop()
 }
 
@@ -898,6 +898,17 @@ pub fn scan(r: &Runner) -> Vec<FoundMod> {
                 read(&dir.join("disabled"), slot, true, &[ext]);
             }
         }
+        let root = r.dir.join(packages_beside(&v.scripts));
+        for (dir, enabled) in [(root.clone(), true), (root.join(".disabled"), false)] {
+            let mut all: Vec<_> = fs::read_dir(dir).into_iter().flatten().flatten().collect();
+            all.sort_by_key(|e| e.file_name());
+            for e in all {
+                let (path, name) = (e.path().join(PACKAGE), e.file_name().to_string_lossy().into_owned());
+                if let Some(meta) = fs::metadata(&path).ok().filter(|m| m.is_file() && !name.starts_with('.')) {
+                    found.push(FoundMod { name, path, slot: Slot::Plugin, enabled, size: meta.len(), shadowed: false });
+                }
+            }
+        }
     }
     found
 }
@@ -907,9 +918,39 @@ pub fn is_suspect_dir(dir: &Path) -> bool {
     suspect_classic(dir).is_some() || dir.join(SUSPECT_NATIVE).is_file()
 }
 
+/// The manifest of a VISE package: a mod with a folder of its own, `packages\\<id>`.
+pub const PACKAGE: &str = "vise.mod.json";
+
+pub fn is_package(path: &Path) -> bool {
+    path.file_name().is_some_and(|n| n.eq_ignore_ascii_case(PACKAGE))
+}
+
+/// VISE looks for packages beside its scripts folder.
+pub fn packages_beside(scripts: &str) -> String {
+    scripts.rsplit_once(['/', '\\']).map_or("packages".into(), |(d, _)| format!("{d}/packages"))
+}
+
+/// Where a file of a package lies while that package is on, or off: VISE parks the whole folder in
+/// `packages\\.disabled`. None when the file belongs to no package that is there.
+pub fn package_form(path: &Path, on: bool) -> Option<PathBuf> {
+    let parts: Vec<_> = path.components().map(|c| c.as_os_str()).collect();
+    let named = |i: usize, n: &str| parts.get(i).is_some_and(|c| c.eq_ignore_ascii_case(n));
+    (0..parts.len()).rev().filter(|i| named(*i, "packages")).find_map(|i| {
+        let at = i + 1 + usize::from(named(i + 1, ".disabled"));
+        let rest: PathBuf = parts.get(at + 1..).filter(|r| !r.is_empty())?.iter().collect();
+        let root: PathBuf = parts[..=i].iter().collect();
+        let (yes, no) = (root.join(parts[at]), root.join(".disabled").join(parts[at]));
+        // A runner may itself lie in some folder called packages.
+        [&yes, &no].iter().any(|d| d.join(PACKAGE).is_file()).then(|| if on { yes.join(rest) } else { no.join(rest) })
+    })
+}
+
 /// The path a loadable file moves to when switched on or off. LMB's launcher parks scripts in
 /// `scripts\disabled`; everything else that has a folder for it uses `.disabled`.
 pub fn toggled_path(path: &Path, slot: Slot, enable: bool) -> Result<PathBuf> {
+    if let Some(p) = package_form(path, enable) {
+        return Ok(p);
+    }
     let file = path.file_name().and_then(|n| n.to_str()).context("Unreadable file name")?;
     let (name, _) = active_name(file);
     let parent = path.parent().context("No parent folder")?;
@@ -923,19 +964,51 @@ pub fn toggled_path(path: &Path, slot: Slot, enable: bool) -> Result<PathBuf> {
     })
 }
 
-/// Move one loadable file on or off. Never replaces a file that is already there.
+/// Move one loadable file on or off, or the whole folder of a package. Never replaces a file that is already
+/// there: an old copy in the place for switched off files is set aside under another name.
 pub fn toggle(path: &Path, slot: Slot, enable: bool) -> Result<PathBuf> {
     let to = toggled_path(path, slot, enable)?;
     if to == path {
         return Ok(to);
     }
-    ensure!(!to.exists(), "{} already exists, so nothing was changed", to.display());
-    fs::create_dir_all(to.parent().context("No parent folder")?)?;
-    fsx::rename_new(path, &to)?;
+    let (from, dest) = moved(path, &to);
+    let _ = fs::remove_dir(dest); // only when it is an empty folder
+    let aside = if enable || !dest.exists() { None } else { Some(set_aside(dest)?) };
+    ensure!(!dest.exists(), "{} already exists, so nothing was changed", dest.display());
+    fs::create_dir_all(dest.parent().context("No parent folder")?)?;
+    if let Err(e) = fsx::rename_new(from, dest) {
+        if let Some(old) = aside {
+            let _ = fsx::rename_new(&old, dest);
+        }
+        return Err(e);
+    }
     // Leave no empty `.disabled` folder behind; this fails harmlessly while others are parked.
-    if let Some(parked) = path.parent().filter(|_| enable && slot != Slot::Native && path.parent() != to.parent()) {
+    if let Some(parked) = from.parent().filter(|_| enable && slot != Slot::Native && from.parent() != dest.parent()) {
         let _ = fs::remove_dir(parked);
     }
+    Ok(to)
+}
+
+/// What is renamed to bring `from` to `to`: a package moves as a folder, so its manifest keeps the folder's name.
+fn moved<'a>(from: &'a Path, to: &'a Path) -> (&'a Path, &'a Path) {
+    match from.parent().zip(to.parent()) {
+        Some((a, b)) if is_package(from) && a.file_name() == b.file_name() => (a, b),
+        _ => (from, to),
+    }
+}
+
+/// Undo a `toggle` that brought `from` to `to`.
+pub fn toggle_back(from: &Path, to: &Path) -> Result<()> {
+    let (from, to) = moved(from, to);
+    fs::create_dir_all(from.parent().context("No parent folder")?)?;
+    fsx::rename_new(to, from)
+}
+
+/// Give an old copy a name nothing loads, `x.asi.disabled.old`.
+fn set_aside(old: &Path) -> Result<PathBuf> {
+    let free = (1..1000).map(|n| PathBuf::from(format!("{}.old{}", old.display(), if n > 1 { n.to_string() } else { String::new() }))).find(|p| !p.exists());
+    let to = free.context("Too many old copies of this file")?;
+    fsx::rename_new(old, &to)?;
     Ok(to)
 }
 
@@ -1035,8 +1108,45 @@ pub mod tests {
         let mods = exe.parent().unwrap().join("mods");
         fs::write(mods.join("a.asi"), "new").unwrap();
         fs::write(mods.join("a.asi.disabled"), "old").unwrap();
-        assert!(toggle(&mods.join("a.asi"), Slot::Native, false).is_err());
-        assert_eq!(fs::read_to_string(mods.join("a.asi.disabled")).unwrap(), "old");
+        assert!(toggle(&mods.join("a.asi.disabled"), Slot::Native, true).is_err());
+        assert_eq!(fs::read_to_string(mods.join("a.asi")).unwrap(), "new");
+    }
+
+    /// Reports: a mod could never be switched off again once an old copy lay in that place.
+    #[test]
+    fn an_old_copy_does_not_stop_switching_off() {
+        let (_t, exe) = fixture();
+        let mods = exe.parent().unwrap().join("mods");
+        for body in ["one", "two", "three"] {
+            fs::write(mods.join("a.asi"), body).unwrap();
+            toggle(&mods.join("a.asi"), Slot::Native, false).unwrap();
+        }
+        let read = |f: &str| fs::read_to_string(mods.join(f)).unwrap();
+        assert_eq!((read("a.asi.disabled"), read("a.asi.disabled.old"), read("a.asi.disabled.old2")), ("three".into(), "one".into(), "two".into()));
+        let r = inspect(&exe, None, None).unwrap();
+        assert_eq!(scan(&r).iter().filter(|m| m.name.starts_with("a.asi")).count(), 1, "the old copies are no mods");
+    }
+
+    #[test]
+    fn a_package_is_switched_as_a_whole_folder() {
+        let (_t, exe) = fixture();
+        let dir = exe.parent().unwrap();
+        let on = dir.join("packages/shop/vise.mod.json");
+        fs::create_dir_all(dir.join("packages/shop/scripts")).unwrap();
+        fs::write(&on, "{}").unwrap();
+        fs::write(dir.join("packages/shop/scripts/main.luau"), "x").unwrap();
+        let off = toggle(&on, Slot::Plugin, false).unwrap();
+        assert_eq!(off, dir.join("packages/.disabled/shop/vise.mod.json"));
+        assert!(!dir.join("packages/shop").exists() && dir.join("packages/.disabled/shop/scripts/main.luau").is_file());
+        let r = inspect(&exe, None, None).unwrap();
+        assert!(scan(&r).iter().any(|m| m.name == "shop" && m.path == off && !m.enabled));
+        assert_eq!(toggle(&off, Slot::Plugin, true).unwrap(), on);
+        assert!(!dir.join("packages/.disabled").exists());
+        toggle_back(&off, &on).unwrap();
+        assert!(off.is_file() && !on.exists());
+        assert_eq!((packages_beside("scripts"), packages_beside("custom/scripts")), ("packages".into(), "custom/packages".into()));
+        // A runner in a folder of that name is no package.
+        assert_eq!(package_form(Path::new(r"C:\packages\Vodka\mods\a.asi"), false), None);
     }
 
     #[test]
@@ -1495,6 +1605,7 @@ pub mod tests {
             assert_eq!(known_as(dir.join(f)), exe, "{f}");
         }
         assert!(!is_runner_name("tequila-mods.exe") && !is_runner_name("tequila-native.exe") && is_runner_name("Tequila.exe"));
+        assert_eq!(vodka_in(dir), Some(exe.clone()), "a folder chosen as a custom runner");
         let r = inspect(&exe, None, None).unwrap();
         assert_eq!((r.name.as_str(), &r.native_dir, r.version.as_deref(), r.is_vodka, r.test), (TEQUILA, &dir.join("mods"), Some("0.8.2"), false, false));
         assert!(r.native_disabled.is_none() && r.warnings.is_empty(), "{:?}", r.warnings);

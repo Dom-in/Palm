@@ -8,12 +8,14 @@ use regex::bytes::Regex;
 pub struct PeInfo {
     pub x64: bool,
     pub imports: Vec<String>,
+    /// Loaded only at the first call into them. Enhanced Gore looks for ViceHook this way.
+    pub delayed: Vec<String>,
     pub exports: Vec<String>,
 }
 
 impl PeInfo {
     pub fn imports_from(&self, dll: &str) -> bool {
-        self.imports.iter().any(|i| i.eq_ignore_ascii_case(dll))
+        self.imports.iter().chain(&self.delayed).any(|i| i.eq_ignore_ascii_case(dll))
     }
     pub fn exports(&self, name: &str) -> bool {
         self.exports.iter().any(|e| e == name)
@@ -87,7 +89,21 @@ pub fn inspect(path: &Path) -> Option<PeInfo> {
         x64: pe.header.coff_header.machine == goblin::pe::header::COFF_MACHINE_X86_64,
         imports: pe.libraries.iter().map(|s| s.to_ascii_lowercase()).collect(),
         exports: pe.exports.iter().filter_map(|e| e.name.map(str::to_owned)).collect(),
+        delayed: delayed(&pe, &bytes).unwrap_or_default(),
     })
+}
+
+/// The libraries in the delay import table, which goblin does not read: 32 bytes for each, up to an empty one.
+fn delayed(pe: &goblin::pe::PE, bytes: &[u8]) -> Option<Vec<String>> {
+    let head = pe.header.optional_header?;
+    let at = |rva: u32| goblin::pe::utils::find_offset(rva as usize, &pe.sections, head.windows_fields.file_alignment, &Default::default());
+    let table = bytes.get(at(head.data_directories.get_delay_import_descriptor()?.virtual_address)?..)?;
+    let word = |b: &[u8], i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+    let name = |rva: u32| {
+        let text = bytes.get(at(rva)?..)?.iter().take(260).take_while(|b| **b != 0).copied().collect::<Vec<_>>();
+        Some(String::from_utf8(text).ok()?.to_ascii_lowercase())
+    };
+    Some(table.chunks_exact(32).take(1024).take_while(|d| word(d, 4) != 0).filter(|d| word(d, 0) & 1 == 1).filter_map(|d| name(word(d, 4))).collect())
 }
 
 /// A program's own icon in its largest size, as an .ico file. The Americas Launcher's is a tiny one, so its logo comes instead, a .png. `None` when it has none.
@@ -140,8 +156,30 @@ fn icon_in(res: &[u8], base: u32) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+
+    /// A real library of Windows whose delay import table names ViceHook in place of one of its own.
+    pub fn delays_vicehook(to: &Path) {
+        let from = Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32/comdlg32.dll");
+        let own = inspect(&from).unwrap();
+        let name = own.delayed.iter().find(|n| n.len() >= 12 && !own.imports.contains(n)).unwrap();
+        let mut bytes = fs::read(&from).unwrap();
+        let places: Vec<usize> = bytes.windows(name.len() + 1).enumerate().filter(|(_, w)| w[..name.len()].eq_ignore_ascii_case(name.as_bytes()) && w[name.len()] == 0).map(|(i, _)| i).collect();
+        for i in places {
+            bytes[i..i + 13].copy_from_slice(b"ViceHook.dll\0");
+        }
+        fs::write(to, bytes).unwrap();
+    }
+
+    #[test]
+    fn a_library_loaded_late_counts_as_needed() {
+        let t = tempfile::tempdir().unwrap();
+        let file = t.path().join("Gore.asi");
+        delays_vicehook(&file);
+        let lib = inspect(&file).unwrap();
+        assert!(lib.imports_from("ViceHook.dll") && !lib.imports.contains(&"vicehook.dll".to_string()));
+    }
 
     #[test]
     fn a_program_has_its_largest_icon() {

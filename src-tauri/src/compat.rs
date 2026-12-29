@@ -9,6 +9,7 @@ use std::{
     cell::OnceCell,
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
 
 use serde::{Deserialize, Serialize};
@@ -19,7 +20,7 @@ use crate::{
     pe,
     plan::{Plan, Root, cmp_version},
     policy,
-    runner::{FoundMod, Runner, Slot, same_path},
+    runner::{self, FoundMod, Runner, Slot, same_path},
     security,
     sources::{ModInfo, said::RUNNERS},
 };
@@ -729,6 +730,14 @@ fn frameworks(c: &Candidate, r: &Runner, env: &Env, out: &mut Report) {
                 vise_version(n.vise_min.as_ref(), n.vise_min_firm, v.version.as_deref(), out);
             }
         }
+        // VISE says in its bundle file whether it loads packages, and asks not to go by its version.
+        let old = |b: serde_json::Value| !b["features"].as_array().is_some_and(|f| f.iter().any(|x| x == "packages"));
+        let bundle = r.dir.join("vise-bundle.json");
+        if n.packages && bundle.is_file() && fsx::read_json(&bundle).is_ok_and(old) {
+            let f = out.add(Level::Block, Basis::Checked, "Needs a newer VISE", "This mod comes as a VISE package, and your VISE does not load packages yet.");
+            f.fix = Some("vise".into());
+            f.risk("Without it the mod does nothing.").advice("Update VISE first.");
+        }
     }
     let brings: Vec<String> = c
         .plan
@@ -906,6 +915,13 @@ pub fn health(rec: &Record, env: &Env) -> Report {
         f.fix = Some("mods".into());
         f.risk("The mod will not load without them.").advice("Install them in this runner.");
     }
+    let apart: Vec<String> = rec.files.iter().filter(|f| f.slot == Some(Slot::Script)).filter_map(|f| f.locate()).filter(|(p, on)| *on && wants_package(p)).map(|(p, _)| p.display().to_string()).collect();
+    if !apart.is_empty() {
+        let f = out.add(Level::Block, Basis::Checked, "Installed in the wrong folders", "This mod is a VISE package, which needs a folder of its own. Its files were split up, so it cannot find them.");
+        f.files = apart;
+        f.fix = Some("again".into());
+        f.risk("The mod does not work.").advice("Install it again. Palm then puts it in the right place.");
+    }
     let programs: Vec<String> = rec.needs.iter().filter_map(|n| n.strip_prefix("program:")).map(str::to_owned).collect();
     if !programs.is_empty() {
         let f = out.add(Level::Unknown, Basis::Checked, format!("Also needs {} running", programs.join(", ")), "Palm installed the game-side files only. The mod's own program has to be set up by you.");
@@ -940,6 +956,12 @@ pub fn health(rec: &Record, env: &Env) -> Report {
     game_moved(rec, env, &mut out);
     runner_finding(&rec.info, Some(r), &mut out);
     out.close()
+}
+
+/// A script outside any package that asks for a file of its own package, `require("@/...")`. VISE refuses that.
+fn wants_package(script: &Path) -> bool {
+    static ASKS: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r#"\brequire\s*\(?\s*["']@/"#).unwrap());
+    runner::package_form(script, true).is_none() && std::fs::read(script).is_ok_and(|b| String::from_utf8_lossy(&b).lines().any(|l| !l.trim_start().starts_with("--") && ASKS.is_match(l)))
 }
 
 /// VISE or ViceHook switched off. Only its loader file is parked then, so its other files still say it is partly on.
@@ -1065,7 +1087,7 @@ mod tests {
 
     #[test]
     fn a_mod_for_scripthook_vi_is_questioned_on_suspect() {
-        let lib = |imports: &[&str], exports: &[&str]| pe::PeInfo { x64: true, imports: imports.iter().map(|s| s.to_string()).collect(), exports: exports.iter().map(|s| s.to_string()).collect() };
+        let lib = |imports: &[&str], exports: &[&str]| pe::PeInfo { x64: true, imports: imports.iter().map(|s| s.to_string()).collect(), exports: exports.iter().map(|s| s.to_string()).collect(), ..Default::default() };
         // Bloodline-VI lies in mods/shvi/plugins and links to nothing of ScriptHook VI.
         assert!(wants_shvi(&lib(&[], &["shvi_plugin_load"]), None));
         assert!(wants_shvi(&lib(&["scripthookvi.dll"], &[]), Some(Slot::Plugin)));
@@ -1141,6 +1163,11 @@ mod tests {
         let gone = |d: &Path| fs::remove_file(d.join("vise_core.dll")).unwrap();
         let r = check(gone, &[("scripts/a.luau", "")], None, ModInfo::default());
         assert!(r.verdict == Verdict::Red && has(&r, Level::Block, "Needs VISE"));
+        let pack = [("p/vise.mod.json", r#"{"schema": "vise.mod.v1", "id": "p"}"#), ("p/scripts/main.luau", "")];
+        for (features, fine) in [("", false), (r#""features": ["packages"]"#, true)] {
+            let r = check(|d| fs::write(d.join("vise-bundle.json"), format!("{{{features}}}")).unwrap(), &pack, None, ModInfo::default());
+            assert_eq!(r.findings.iter().any(|f| f.title == "Needs a newer VISE"), !fine);
+        }
         let r = check(|_| {}, &[("scripts/a.luau", ""), ("README.md", "Requires VISE 0.7.0+")], None, ModInfo::default());
         assert!(r.verdict == Verdict::Green && has(&r, Level::Unknown, "Needs VISE 0.7.0"), "a README only gives a hint");
         let manifest = r#"{"spec":1,"id":"a.b","framework":{"id":"vise","version":">=0.7"},"builds":["xbox-1.0.2.1"]}"#;
@@ -1252,6 +1279,25 @@ mod tests {
             fs::rename(dir.join(format!("mods/{n}.asi")), dir.join(format!("mods/{n}.asi.disabled"))).unwrap();
         }
         assert_eq!(look(&new, true).verdict, Verdict::Green, "with the others off the install goes on");
+    }
+
+    #[test]
+    fn a_package_that_was_split_up_is_to_be_installed_again() {
+        let (_t, exe) = fixture();
+        let dir = exe.parent().unwrap();
+        let r = runner::inspect(&exe, None, None).unwrap();
+        let look = |at: &str, text: &str| {
+            let path = dir.join(at);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, text).unwrap();
+            let rec = Record { files: vec![library::RecFile { path, sha256: String::new(), slot: Some(Slot::Script), backup: None, game: false }], ..two(dir, &r, "", "").remove(0) };
+            health(&rec, &Env::new(Some(&r), None, &[], &[])).findings.iter().any(|f| f.fix.as_deref() == Some("again"))
+        };
+        assert!(look("scripts/main.luau", "local a = 1\nlocal shop = require(\"@/scripts/lib/shop\")"));
+        assert!(!look("scripts/main.luau", "local kit = require('lib/kit')\n-- require(\"@/x\")"), "a loose script may use loose files");
+        fs::create_dir_all(dir.join("packages/shop")).unwrap();
+        fs::write(dir.join("packages/shop/vise.mod.json"), "{}").unwrap();
+        assert!(!look("packages/shop/scripts/main.luau", "require(\"@/scripts/lib/shop\")"));
     }
 
     #[test]

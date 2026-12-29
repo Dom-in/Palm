@@ -3819,6 +3819,7 @@ button.pill:not(:disabled):hover {
   border-radius: 99px;
   background: color-mix(in srgb, currentColor 10%, transparent);
   font-weight: 600;
+  text-align: left;
   cursor: pointer;
 }
 .health.as-btn:hover {

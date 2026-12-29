@@ -20,6 +20,7 @@ export function AskDialog({ ask }: { ask: Ask }) {
   if (ask.blocked) return <Stopped key={ask.uid} ask={ask} b={ask.blocked} />;
   if (ask.program) return <Program key={ask.uid} ask={ask} file={!!ask.program.path} list={ask.program.list} />;
   if (ask.word) return <Doubt ask={ask} word={ask.word} />;
+  if (ask.parts && ask.review) return <Parts ask={ask} r={ask.review} />;
   return ask.review ? <Problem ask={ask} first={ask.review} /> : <ByHand key={ask.uid} ask={ask} />;
 }
 
@@ -460,6 +461,56 @@ function ByHand({ ask }: { ask: Ask }) {
   );
 }
 
+/** The folders of a mod that can be left out. */
+function PartList({ r, off, disabled, change }: { r: Review; off: string[]; disabled?: boolean; change: (off: string[]) => void }) {
+  const is = (dir: string) => off.some((x) => x.toLowerCase() === dir.toLowerCase());
+  return (
+    <ul className="move-parts">
+      {r.plan.parts.map((p) => (
+        <li key={p.dir}>
+          <label className="check">
+            <input type="checkbox" checked={!is(p.dir)} disabled={disabled} onChange={() => change(is(p.dir) ? off.filter((x) => x.toLowerCase() !== p.dir.toLowerCase()) : [...off, p.dir])} />
+            <span>
+              <b className="path">{p.dir}</b>
+              <small>
+                {tn(p.files, "1 file", "{n} files")}, {size(p.size)}
+                {r.plan.parts.some((x) => x.dir.toLowerCase().startsWith(`${p.dir.toLowerCase()}/`)) && `, ${t("without its subfolders")}`}
+                {p.new && `, ${t("new")}`}
+              </small>
+            </span>
+          </label>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const ABOUT_PARTS = en("Untick what you do not want. Palm remembers it for updates. Only folders with textures and models are listed: code and scripts always stay.");
+
+/** Opened by the user for a mod that is installed already. */
+function Parts({ ask, r }: { ask: Ask; r: Review }) {
+  const [off, setOff] = useState(r.plan.leftOut);
+  return (
+    <Modal
+      title={t("Choose parts")}
+      onClose={() => ask.answer(null)}
+      foot={
+        <>
+          <Button onClick={() => ask.answer(null)}>{t("Cancel")}</Button>
+          <Button kind="main" onClick={() => ask.answer({ leave: off })}>
+            {t("Install")}
+          </Button>
+        </>
+      }
+    >
+      <p>
+        <b>{ask.name}:</b> {t(ABOUT_PARTS)}
+      </p>
+      <PartList r={r} off={off} change={setOff} />
+    </Modal>
+  );
+}
+
 function Problem({ ask, first }: { ask: Ask; first: Review }) {
   const s = useStore();
   const [r, setR] = useState(first);
@@ -506,11 +557,17 @@ function Problem({ ask, first }: { ask: Ask; first: Review }) {
     await s.attempt(f, done);
     setChecking(false);
   };
-  const again = (variant: string | null, p: Place, game: boolean | null) =>
-    api.choose(r.token, variant, p, game).catch((e) => {
-      if (stopped.current) return null;
-      throw e;
-    });
+  const again = (variant: string | null, p: Place, game: boolean | null, off?: string[]) =>
+    api.choose(r.token, variant, p, game, off).then(
+      (next) => {
+        ask.changed?.(next);
+        return next;
+      },
+      (e) => {
+        if (stopped.current) return null;
+        throw e;
+      },
+    );
   const turnOff = (x: (typeof rivals)[number]) =>
     void check(async () => {
       await x.off();
@@ -533,6 +590,11 @@ function Problem({ ask, first }: { ask: Ask; first: Review }) {
       if (next) setR(next);
     });
   };
+  const leave = (off: string[]) =>
+    void check(async () => {
+      const next = await again(r.plan.variant, place, r.plan.replaceGame, off);
+      if (next) setR(next);
+    });
   const answerGame = (yes: boolean) =>
     void check(async () => {
       const next = await again(r.plan.variant, place, yes);
@@ -708,7 +770,7 @@ function Problem({ ask, first }: { ask: Ask; first: Review }) {
       ) : (
         <p>
           <b>{ask.name}:</b>{" "}
-          {overlap.length ? (owners.length ? t("This mod may overwrite files used by another installed mod.") : t("This mod may overwrite files that are already there.")) : tr(only?.detail)}
+          {overlap.length ? (owners.length ? t("This mod may overwrite files used by another installed mod.") : t("This mod may overwrite files that are already there.")) : only ? tr(only.detail) : t("Nothing else needs a decision.")}
         </p>
       )}
       {!pick && !vise && !hook && !game && !needs && verdict !== "green" && !onlyMenus(r) && (
@@ -731,6 +793,13 @@ function Problem({ ask, first }: { ask: Ask; first: Review }) {
             <Icon size={15} /> {verdict === "red" ? t("High") : t("Medium")}
           </dd>
         </dl>
+      )}
+      {r.plan.parts.length > 0 && (
+        <details>
+          <summary>{t("Choose parts")}</summary>
+          <p className="soft">{t(ABOUT_PARTS)}</p>
+          <PartList r={r} off={r.plan.leftOut} disabled={checking} change={leave} />
+        </details>
       )}
       {more && (
         <>

@@ -205,7 +205,7 @@ const HELP: { id: string; name: string; icon: ReactNode; list: Entry[] }[] = [
       {
         id: "folders",
         q: en("Which folder is loaded by whom?"),
-        a: en("mods\\*.dll is loaded by the runner: Shadder, Suspect or LMB, which reads the mods folder beside its launcher, and before LMB 0.9 also the one in bin. mods\\*.asi is loaded by ViceHook when ViceHook.dll sits in mods, and otherwise by the runner. plugins\\*.asi is loaded by VISE. scripts\\*.luau is run by VISE, through its vise-luau.asi."),
+        a: en("mods\\*.dll is loaded by the runner: Shadder, Suspect or LMB, which reads the mods folder beside its launcher, and before LMB 0.9 also the one in bin. mods\\*.asi is loaded by ViceHook when ViceHook.dll sits in mods, and otherwise by the runner. plugins\\*.asi is loaded by VISE. scripts\\*.luau is run by VISE, through its vise-luau.asi. A mod in packages, with a folder of its own, is loaded by VISE as a whole."),
       },
       {
         id: "twice",
@@ -279,6 +279,11 @@ const HELP: { id: string; name: string; icon: ReactNode; list: Entry[] }[] = [
         q: en("What do \"changed or self-built\" and \"Keep this version\" mean?"),
         a: en("Changed or self-built means the file differs from every release Palm knows, for example a translation or your own build. Keep this version takes a mod out of Update all: a new version shows only as a hint. Palm turns it on by itself when it finds a mod's files changed, and asks before any update, because an update would put the files from the source in their place. Palm backs them up first, so Settings, Backups can undo it."),
         go: [[en("Backups"), "settings", "backups"]],
+      },
+      {
+        id: "parts",
+        q: en("Can I install only a part of a mod?"),
+        a: en("Yes, if it has folders with textures or models, for example without the car badges. Open the mod in Your mods and press Choose parts under Advanced. When Palm stops to ask before an install, the list is in that window too. Palm remembers what you left out and leaves it out of updates. If an update brings new folders, they are installed and Palm tells you."),
       },
       {
         id: "source",

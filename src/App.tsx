@@ -10,7 +10,7 @@ import { loadModTexts } from "./modtext";
 import { stayCounted } from "./open";
 import { play, press, setSounds } from "./sound";
 import { Splash, type Stage } from "./Splash";
-import { Button, Ctx, inUse, playLabel, shownList, type Page, type Store } from "./ui";
+import { Button, Ctx, inUse, Modal, playLabel, shownList, type Page, type Store } from "./ui";
 import logo from "./logo.svg";
 import { Home } from "./pages/Home";
 import { Discover } from "./pages/Discover";
@@ -48,6 +48,7 @@ try {
 /** A button on a toast. */
 /** Set once the guide to the inbox was seen, or is not needed. */
 const GUIDE = "palm.inbox.guide";
+const UPDATE_STOPPED = en("The update of Palm did not go through. Windows or a security program may have blocked the installer. Look in its history, then try again, or download the installer and run it yourself.");
 type Action = { label: string; run: () => void };
 
 const NAV: [Page, string, typeof House][] = [
@@ -254,8 +255,9 @@ export function App() {
   );
 
   const installedNow = useCallback(
-    async (name: string) => {
+    async (name: string, added: string[]) => {
       toast(t("{name} is installed", { name }));
+      if (added.length) toast(t("{name} brought new parts: {list}. To leave them out, open the mod in Your mods and press Choose parts under Advanced.", { name, list: added.join(", ") }), true);
       await reload();
     },
     [toast, reload],
@@ -402,7 +404,8 @@ export function App() {
     await attempt(() =>
       api.installAppUpdate().catch((e) => {
         setStuck(String(e));
-        throw e;
+        // This one gets a window of its own.
+        if (String(e) !== UPDATE_STOPPED) throw e;
       }),
     );
     setUpdating(false);
@@ -421,7 +424,10 @@ export function App() {
           if (v?.must && start) setTooOld(v.installed ? "update" : "download");
           if (!auto && !v?.must) return;
           setPalmUpdate(v?.version ?? null);
-          if (v?.installed && auto && first) void updatePalm();
+          if (!v?.installed || !first) return;
+          // Trying by itself again would only close Palm at every start.
+          if (v.failed) setStuck(UPDATE_STOPPED);
+          else if (auto) void updatePalm();
         },
         () => {}, // offline, or a copy that was not installed
       );
@@ -680,7 +686,7 @@ export function App() {
 
   const active = items.filter((i) => i.state === "active" || i.state === "queued").length;
   /** Something is in front of the window, so nothing else is asked now. */
-  const covered = vodka || word || legal || !!notes || inbox || suggesting || !!reporting || finding || !!ask || !!ai || updating;
+  const covered = vodka || word || legal || !!notes || inbox || suggesting || !!reporting || finding || !!ask || !!ai || updating || stuck === UPDATE_STOPPED;
   const answers = mail?.chats.reduce((all, c) => all + unread(c), 0) ?? 0;
   const count: Partial<Record<Page, number>> = { downloads: active,
     // Every update that waits: mods, mods kept at their version, and VISE or ViceHook put there by hand.
@@ -878,6 +884,22 @@ export function App() {
         />
       )}
       {boot?.settings.crashReports === null && boot.settings.onboarded && !covered && <CrashReports onAnswer={(crashReports) => void store?.attempt(async () => setBoot(await api.saveSettings({ ...boot.settings, crashReports })))} />}
+      {stuck === UPDATE_STOPPED && !updating && !notes && !legal && !vodka && !word && (
+        <Modal
+          title={t("Palm was not updated")}
+          onClose={() => setStuck("")}
+          foot={
+            <>
+              <Button onClick={() => void api.openUrl(`${boot.repo}/releases/latest`)}>{t("Download the installer")}</Button>
+              <Button kind="main" onClick={() => void updatePalm()}>
+                {t("Try again")}
+              </Button>
+            </>
+          }
+        >
+          <p>{t(UPDATE_STOPPED)}</p>
+        </Modal>
+      )}
       {dragging && (
         <div className="drop" role="status">
           <Download size={40} />

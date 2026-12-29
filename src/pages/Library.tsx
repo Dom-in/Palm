@@ -4,6 +4,7 @@ import { api, CATEGORIES, day, isProgram, pickMod, programs, SOURCES, VICEHOOK, 
 import { Art, Button, Category, Empty, Findings, gameMoved, Get, Head, Modal, Switch, Tabs, useStore, Run, RunList, verdictText, wordNow } from "../ui";
 import { GameMods } from "./GameMods";
 import { GoneNote } from "./Gone";
+import { again } from "../install";
 import { Hunt } from "./Hunt";
 import { Base, Keep, LinkTo, Note, Options, Own, Places, Remove, Sets, Unmanaged, WhatsNew } from "./Installed";
 import { ModUse } from "./Keys";
@@ -284,6 +285,8 @@ function Inside({ mod, sw, row }: { mod: Installed; sw: ReturnType<typeof useSwi
   );
   const moved = problems.some((f) => f.fix === "seen");
   const exes = programs(r);
+  // Only a mod with such folders, and one Palm can get again, has parts to choose.
+  const parts = !r.framework && (r.leftOut.length > 0 || r.files.some((f) => /[\\/](stream|textures)[\\/][^\\/]+[\\/]/i.test(f.path))) ? again(mod, s.items) : null;
   const folder = r.files[0]?.path.replace(/[\\/][^\\/]+$/, "");
   return (
     <>
@@ -350,6 +353,11 @@ function Inside({ mod, sw, row }: { mod: Installed; sw: ReturnType<typeof useSwi
                 {t("Get {name}", { name: m.name })}
               </Button>
             ))}
+            {problems.some((f) => f.fix === "again") && again(mod, s.items) && (
+              <Button kind="main" icon={<Download size={15} />} disabled={running || !!s.jobs[r.info.uid]} onClick={() => s.putBack([mod])}>
+                {t("Reinstall")}
+              </Button>
+            )}
             {moved && stillWorks}
           </div>
         </>
@@ -396,6 +404,11 @@ function Inside({ mod, sw, row }: { mod: Installed; sw: ReturnType<typeof useSwi
             {folder && (
               <Button icon={<FolderOpen size={15} />} onClick={() => open(() => api.reveal(folder))}>
                 {t("Open folder")}
+              </Button>
+            )}
+            {parts && (
+              <Button disabled={running || !!s.jobs[r.info.uid]} onClick={() => s.install({ ...parts, parts: true })}>
+                {t("Choose parts")}
               </Button>
             )}
           </div>

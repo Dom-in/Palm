@@ -152,6 +152,8 @@ Palm updates itself when it starts. Every update is checked against Palm's signi
 
 **Keep this version** takes a mod out of "Update all". A new version then shows only as a hint, and updating asks first. Palm turns it on by itself when a mod's files changed since install, such as a translation or your own build, so an update never replaces them unasked. **Change source** lets updates come from another GitHub repository, for example a fork.
 
+**Choose parts** installs a mod without some of its texture or model folders, for example Real Brands VI without the car badges. It is under Advanced in a mod's details, and in the window where Palm asks before an install. Palm remembers the choice and applies it to every update. New folders in an update are installed, and Palm tells you. Code and scripts always stay.
+
 </details>
 
 <details>
@@ -177,7 +179,7 @@ Palm updates itself when it starts. Every update is checked against Palm's signi
 - **Green, "Works for testers, no known conflicts":** nothing Palm can check is wrong, and PortWatch testers got it running on the runner you use.
 - **Grey, "No conflicts found, but not proven by testers":** nothing Palm can check is wrong, but too few people have reported that it works.
 - **Yellow, "Potential issues":** Palm stops and asks before installing.
-- **Red, "Conflict found":** Palm will not install until it is solved. Only a missing dependency can be skipped, with "Install without it".
+- **Red, with the problem's name, such as "Needs VISE":** Palm will not install until it is solved. Only a missing dependency can be skipped, with "Install without it".
 
 Each point shows how Palm knows: checked on your PC, stated by the author, reported by testers, or no information. The versions of testers and authors may differ from yours.
 

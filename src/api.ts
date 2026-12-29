@@ -261,7 +261,13 @@ export type Plan = {
   framework: string | null;
   /** The download is a program as a whole, kept in a folder of its own. */
   alone: boolean;
+  /** Folders of textures and models that can be left out. */
+  parts: Part[];
+  /** The folders the user left out, also those this version does not have. */
+  leftOut: string[];
 };
+/** `new`: was not there when the user last chose. */
+export type Part = { dir: string; files: number; size: number; left: boolean; new: boolean };
 export type Review = {
   token: string;
   info: ModInfo;
@@ -294,6 +300,8 @@ export type Rec = {
   selfBuilt: boolean;
   /** Another repository updates come from, such as a fork. */
   updateFrom: ModInfo | null;
+  /** Folders the user left out, also on updates. */
+  leftOut: string[];
 };
 /** VISE or ViceHook: a loader mods run on, shown as one package. */
 export type Foundation = {
@@ -458,7 +466,8 @@ export const api = {
   downloadAction: (id: string, action: "start" | "pause" | "cancel" | "clear" | "clear-files") =>
     invoke<void>("download_action", { id, action }),
   prepare: (from: From) => invoke<Review>("prepare", { from }),
-  choose: (token: string, variant: string | null, place: Place, replaceGame: boolean | null) => invoke<Review>("choose", { token, variant, place, replaceGame }),
+  /** Without `leftOut`, the folders to leave out stay as they are. */
+  choose: (token: string, variant: string | null, place: Place, replaceGame: boolean | null, leftOut?: string[]) => invoke<Review>("choose", { token, variant, place, replaceGame, leftOut }),
   discard: (token: string) => invoke<void>("discard", { token }),
   install: (token: string, accepted: boolean) => invoke<Rec>("install", { token, accepted }),
   installed: () => invoke<Installed[]>("installed"),
@@ -512,8 +521,8 @@ export const api = {
   log: () => invoke<string>("log_tail"),
   diagnostics: () => invoke<string>("diagnostics"),
   clearCache: () => invoke<void>("clear_cache"),
-  /** `must`: this Palm is too old to go on without it. */
-  appUpdate: () => invoke<{ version: string; must: boolean; installed: boolean } | null>("app_update"),
+  /** `must`: this Palm is too old to go on without it. `failed`: it was tried, and this is still the old Palm. */
+  appUpdate: () => invoke<{ version: string; must: boolean; installed: boolean; failed: boolean } | null>("app_update"),
   installAppUpdate: () => invoke<void>("app_update_install"),
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   /** What Windows Security said about the last download of this mod it blocked. */

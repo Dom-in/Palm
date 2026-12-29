@@ -10,7 +10,6 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    fsx,
     library::Record,
     runner::{self, FoundMod, Runner},
 };
@@ -53,7 +52,7 @@ pub(crate) fn same(a: &Path, b: &Path) -> bool {
 
 /// VISE's own parts follow VISE's switch, and files Palm tracks without a switch stay put.
 fn movable(f: &FoundMod, records: &[Record]) -> bool {
-    !f.name.to_ascii_lowercase().starts_with("vise-")
+    (runner::is_package(&f.path) || !f.name.to_ascii_lowercase().starts_with("vise-"))
         && !records.iter().any(|r| r.owns(&f.path) && !r.files.iter().any(|x| x.slot.is_some() && x.locate().is_some_and(|(p, _)| same(&p, &f.path))))
 }
 
@@ -114,10 +113,7 @@ pub fn apply(r: &Runner, records: &[Record], want: &Set) -> Result<()> {
     };
     if let Err(e) = go() {
         for (from, to) in done.iter().rev() {
-            if let Some(d) = from.parent() {
-                let _ = std::fs::create_dir_all(d);
-            }
-            let _ = fsx::rename_new(to, from);
+            let _ = runner::toggle_back(from, to);
         }
         return Err(e.context("Nothing was changed"));
     }
@@ -163,11 +159,14 @@ mod tests {
     fn a_file_that_cannot_move_undoes_the_rest() {
         let (_t, exe) = runner::tests::fixture();
         let mods = exe.parent().unwrap().join("mods");
-        for f in ["a.asi", "b.asi", "b.asi.disabled"] {
+        for f in ["a.asi", "b.asi"] {
             fs::write(mods.join(f), f).unwrap();
         }
+        // Held open by another program.
+        let held = std::os::windows::fs::OpenOptionsExt::share_mode(fs::OpenOptions::new().read(true), 0).open(mods.join("b.asi")).unwrap();
         let r = runner::inspect(&exe, None, None).unwrap();
         assert!(apply(&r, &[], &Set::default()).is_err());
+        drop(held);
         assert!(mods.join("a.asi").exists() && !mods.join("a.asi.disabled").exists());
         assert_eq!(fs::read_to_string(mods.join("b.asi")).unwrap(), "b.asi");
     }

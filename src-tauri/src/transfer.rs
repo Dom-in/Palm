@@ -52,6 +52,8 @@ fn place(path: &Path, r: &Runner) -> Option<(Root, String)> {
 
 pub fn piece(rec: &Record, from: &Runner) -> Piece {
     let mut p = Piece { plan: Plan::default(), from: vec![], off: vec![], skipped: vec![] };
+    p.plan.left_out = rec.left_out.clone();
+    p.plan.parts = rec.parts.iter().map(|d| crate::plan::Part { dir: d.clone(), ..Default::default() }).collect();
     for f in &rec.files {
         let shown = f.path.display().to_string();
         if f.game {

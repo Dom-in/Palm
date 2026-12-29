@@ -224,6 +224,8 @@ struct Staged {
     place: Place,
     variant: Option<String>,
     replace_game: Option<bool>,
+    /// The folders the user leaves out. None: as for the installed version.
+    left_out: Option<Vec<String>>,
     download: Option<String>,
     /// The user allows the mod's own programs.
     programs: bool,
@@ -373,6 +375,13 @@ impl App {
     fn follow(&self) -> Result<()> {
         let mut set = self.settings();
         let mut moved = self.follow_lmb(&mut set)?;
+        // A runner chosen as a custom folder before Palm knew it, such as Tequila. The folder stays, so the records fit.
+        for exe in set.runner_exe.iter_mut().chain(set.targets.iter_mut().map(|t| &mut t.exe)) {
+            let Some(now) = runner::vodka_in(exe) else { continue };
+            self.say(&format!("{} holds a runner Palm knows, so it uses {}", exe.display(), now.display()));
+            *exe = now;
+            moved = true;
+        }
         let all = set.runner_exe.iter_mut().chain(set.targets.iter_mut().map(|t| &mut t.exe));
         for exe in all {
             let Some(now) = relocate::updated(exe) else { continue };
@@ -390,9 +399,12 @@ impl App {
         }
         if moved {
             // An older engine chosen by hand ends up as the one that was there already.
-            if let Some(cur) = set.runner_exe.clone() {
-                set.targets.retain(|t| !runner::same_path(&t.exe, &cur));
-            }
+            let mut seen: Vec<PathBuf> = set.runner_exe.iter().cloned().collect();
+            set.targets.retain(|t| {
+                let new = !seen.iter().any(|e| runner::same_path(e, &t.exe));
+                seen.push(t.exe.clone());
+                new
+            });
             self.save_settings(set)?;
         }
         Ok(())
@@ -654,7 +666,8 @@ impl App {
         let allow = s.programs && foundation::info(&s.info.uid).is_none();
         self.with_env(|env| {
             let r = env.runner.context("Set up a runner first")?.clone();
-            let in_game = env.records.iter().any(|x| x.info.uid == s.info.uid && runner::same_path(&x.runner_dir, &r.dir) && x.in_game());
+            let have = env.records.iter().find(|x| x.info.uid == s.info.uid && runner::same_path(&x.runner_dir, &r.dir));
+            let in_game = have.is_some_and(Record::in_game);
             let dir = plan::program_dir(&s.info.uid);
             let own = allow.then_some(plan::Programs { dir: &dir, alone: s.info.beside && !in_game });
             let mut plan = plan::build(&s.dir, &r, s.variant.as_deref(), s.place, own)?;
@@ -662,6 +675,8 @@ impl App {
             ensure!(!(plan.alone && in_game), ONLY_PROGRAM);
             let game = self.game_dir();
             plan::game_archives(&mut plan, &s.dir, game.as_deref(), s.variant.as_deref(), s.replace_game)?;
+            let left = s.left_out.as_deref().or(have.map(|x| x.left_out.as_slice())).unwrap_or_default();
+            plan::leave_out(&mut plan, left, have.map_or(&[], |x| x.parts.as_slice()));
             library::share_hook(&mut plan, &s.dir, &r, env.records, &s.info.uid)?;
             let targets = library::targets(&r, &plan, game.as_deref())?;
             library::keep_own_settings(&mut plan, &targets, env.records);
@@ -669,11 +684,7 @@ impl App {
                 &compat::Candidate { info: &s.info, plan: &plan, stage: &s.dir, targets: &targets, integrity: s.integrity, looked: Some(&s.looked) },
                 env,
             );
-            let installed = env
-                .records
-                .iter()
-                .find(|x| x.info.uid == s.info.uid && runner::same_path(&x.runner_dir, &r.dir))
-                .map(|x| x.version.clone().unwrap_or_else(|| "unknown version".into()));
+            let installed = have.map(|x| x.version.clone().unwrap_or_else(|| "unknown version".into()));
             // Its installer is not needed, and a loader's tools are for mod makers: neither is worth a question.
             let settled = s.programs || plan.framework.is_some() || self.settings().allowed_programs.iter().any(|a| a.uid == s.info.uid);
             let base = |f: &str| f.rsplit('/').next().unwrap_or(f).to_owned();
@@ -1692,7 +1703,7 @@ impl App {
             say(&s.data, &format!("Could not keep what the check found: {e:#}"));
         }
         let from_source = download.is_some(); // a file the user picked may be the wrong one
-        lock(&s.staged).insert(token.clone(), Staged { dir, info, version: version.clone(), asset, integrity, place: Place::Auto, variant: None, replace_game: None, download: download.clone(), programs: allow, own, sha256, looked });
+        lock(&s.staged).insert(token.clone(), Staged { dir, info, version: version.clone(), asset, integrity, place: Place::Auto, variant: None, replace_game: None, left_out: None, download: download.clone(), programs: allow, own, sha256, looked });
         let review = s.review(&token);
         if let Some(e) = review.as_ref().err().filter(|e| fsx::explain(e) == fsx::TOUCHED) {
             say(&s.data, &format!("{info_name}: {e:#}"));
@@ -1719,7 +1730,7 @@ impl App {
         if let Some(p) = &program {
             // A loader picked from disk is known by its contents.
             let ours = foundation::info(&r.info.uid).is_some() || r.info.source == "file" && r.plan.framework.is_some();
-            let nothing = r.plan.files.is_empty() && r.plan.variants.is_empty() && r.plan.game.is_empty() && r.plan.game_problem.is_none();
+            let nothing = r.plan.files.is_empty() && r.plan.variants.is_empty() && r.plan.game.is_empty() && r.plan.game_problem.is_none() && r.plan.parts.is_empty();
             if !ours && !allow && !only && !nothing {
                 // Its page and the "Without programs" filter know it from now on.
                 if from_source && !r.plan.programs.is_empty() {
@@ -1780,10 +1791,13 @@ fn name_from_contents(dir: &Path, info: &mut ModInfo) -> Result<()> {
 }
 
 #[tauri::command]
-async fn choose(app: AppHandle, token: String, variant: Option<String>, place: Place, replace_game: Option<bool>) -> Res<Review> {
+async fn choose(app: AppHandle, token: String, variant: Option<String>, place: Place, replace_game: Option<bool>, left_out: Option<Vec<String>>) -> Res<Review> {
     work(app, "Checking the mod", move |s| {
         if let Some(st) = lock(&s.staged).get_mut(&token) {
             (st.variant, st.place, st.replace_game) = (variant, place, replace_game);
+            if left_out.is_some() {
+                st.left_out = left_out;
+            }
         }
         s.review(&token).map(|(r, _)| r)
     })
@@ -4030,13 +4044,35 @@ struct PalmUpdate {
     /// This Palm is too old and must be updated before it is used.
     must: bool,
     installed: bool,
+    /// Palm already handed this version to the installer and is still the old one.
+    failed: bool,
+}
+
+const UPDATE_STOPPED: &str = "The update of Palm did not go through. Windows or a security program may have blocked the installer. Look in its history, then try again, or download the installer and run it yourself.";
+
+/// Holds the version Palm last handed to the installer. Without it, an installer that something blocks would close
+/// Palm again at every start.
+fn update_tried(data: &Path) -> PathBuf {
+    data.join("update-tried.txt")
+}
+
+fn update_failed(data: &Path, version: &str) -> bool {
+    fs::read_to_string(update_tried(data)).is_ok_and(|v| v.trim() == version)
+}
+
+/// Windows says "access denied" (5) or "contains a virus" (225) when it or a security program stops the installer.
+fn update_error(e: tauri_plugin_updater::Error) -> anyhow::Error {
+    match &e {
+        tauri_plugin_updater::Error::Io(io) if matches!(io.raw_os_error(), Some(5 | 225)) => anyhow::anyhow!(UPDATE_STOPPED),
+        _ => e.into(),
+    }
 }
 
 /// The newest Palm version, when it is newer than this one.
 #[tauri::command]
 async fn app_update(app: AppHandle) -> Res<Option<PalmUpdate>> {
     let found = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| format!("Could not check for a new version: {e}"))?;
-    let found = found.map(|u| PalmUpdate { must: too_old(&u.current_version, &u.version, &u.raw_json), version: u.version, installed: is_installed() });
+    let found = found.map(|u| PalmUpdate { must: too_old(&u.current_version, &u.version, &u.raw_json), failed: update_failed(&app.state::<App>().data, &u.version), version: u.version, installed: is_installed() });
     if !is_installed() && !found.as_ref().is_some_and(|u| u.must) {
         return Err("This copy of Palm was not installed, so it cannot update itself. Run the installer once.".into());
     }
@@ -4086,7 +4122,8 @@ async fn app_update_install(app: AppHandle) -> Res<()> {
     let bytes = update.download(|_, _| {}, || {}).await.map_err(fail)?;
     work(app, "Updating Palm", move |s| {
         say(&s.data, &format!("Updating Palm to {}", update.version));
-        update.install(bytes).map_err(Into::into)
+        let _ = fs::write(update_tried(&s.data), &update.version);
+        update.install(bytes).map_err(update_error)
     })
     .await
 }
@@ -4644,6 +4681,18 @@ mod tests {
     }
 
     #[test]
+    fn a_tequila_set_up_as_a_custom_folder_becomes_tequila() {
+        let (t, exe) = runner::tests::tequila_fixture();
+        let app = App::open(t.path().join("data"), true, &|| Box::new(|_| {})).unwrap();
+        let old = Target { exe: exe.clone(), ..Default::default() };
+        app.save_settings(Settings { runner_exe: exe.parent().map(Path::to_path_buf), targets: vec![old], ..app.settings() }).unwrap();
+        assert!(app.runner().unwrap().unwrap().custom);
+        app.follow().unwrap();
+        let r = app.runner().unwrap().unwrap();
+        assert_eq!((r.name.as_str(), r.native_dir, app.settings().targets.len()), (runner::TEQUILA, exe.parent().unwrap().join("mods"), 0));
+    }
+
+    #[test]
     fn later_to_lmbs_move_asks_again_at_the_next_start() {
         let (t, exe) = runner::tests::lmb_fixture();
         let open = || App::open(t.path().join("data"), true, &|| Box::new(|_| {})).unwrap();
@@ -4884,11 +4933,74 @@ mod tests {
         fs::write(dir.join("M/bins/x.dll"), "MZ").unwrap();
         fsx::write_json(&s.data.join(LET_PAST), &["M.zip", "M/bins/x.dll", "Other/y.dll"]).unwrap();
         let info = ModInfo { uid: "github:x/m".into(), ..Default::default() };
-        lock(&s.staged).insert("1".into(), Staged { dir, info, version: Some("v1".into()), asset: "M.zip".into(), integrity: Integrity::Verified, place: Place::Auto, variant: None, replace_game: None, download: None, programs: false, own: None, sha256: "ab".into(), looked: security::Looked { files: vec![], scanned: security::Scanned::Nothing } });
+        lock(&s.staged).insert("1".into(), Staged { dir, info, version: Some("v1".into()), asset: "M.zip".into(), integrity: Integrity::Verified, place: Place::Auto, variant: None, replace_game: None, left_out: None, download: None, programs: false, own: None, sha256: "ab".into(), looked: security::Looked { files: vec![], scanned: security::Scanned::Nothing } });
         s.note_blocked("1", &runner::inspect(&exe, None, None).unwrap());
         let b = s.blocked_now("github:x/m").unwrap();
         assert_eq!((b.file.as_str(), b.inner, b.sha256.as_deref(), b.published), ("M.zip", vec!["M/bins/x.dll".to_string()], Some("ab"), true));
         assert!(lock(&s.staged).contains_key("1"), "the install goes on from here");
+    }
+
+    #[test]
+    fn a_folder_left_out_stays_out_on_updates_until_it_is_chosen_again() {
+        let t = tempfile::tempdir().unwrap();
+        let s = App::open(t.path().join("data"), true, &|| Box::new(|_| {})).unwrap();
+        let dir = t.path().join("run");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("vodka.exe"), "MZ").unwrap();
+        s.save_settings(Settings { runner_exe: Some(dir.join("vodka.exe")), ..s.settings() }).unwrap();
+        let tell = |_: usize, _: usize, _: &str| {};
+        let badge = dir.join("mods/textures/brands/badges/b.dds");
+        let base: Vec<(&str, &[u8])> = vec![
+            ("mods/brands.asi", b"MZ"),
+            ("mods/textures/brands/shoes/s.dds", b"shoes"),
+            ("mods/textures/brands/badges/b.dds", b"badges"),
+            ("mods/textures/brands/badges/code.luau", b"-- code"),
+            ("mod.json", br#"{"id":"brands","name":"Brands"}"#),
+        ];
+        let prepare = |name: &str, extra: &[(&str, &[u8])]| {
+            let zip = t.path().join(name);
+            crate::archive::tests::make_zip(&zip, &[&base[..], extra].concat());
+            s.prepare_now(From::File(zip)).map_err(|e| format!("{e:#}")).unwrap()
+        };
+        let leave = |token: &str, off: &[&str]| lock(&s.staged).get_mut(token).unwrap().left_out = Some(off.iter().map(|x| x.to_string()).collect());
+
+        let first = prepare("a.zip", &[]);
+        assert_eq!(first.plan.parts.iter().map(|p| (p.dir.as_str(), p.files, p.left)).collect::<Vec<_>>(), [("mods/textures/brands/badges", 1, false), ("mods/textures/brands/shoes", 1, false)]);
+        s.install_now(&first.token, true, &tell).unwrap();
+        assert!(badge.exists());
+
+        // Changing the choice takes the files away again, but never code.
+        let again = prepare("b.zip", &[]);
+        leave(&again.token, &["mods/textures/Brands/badges"]);
+        let rec = s.install_now(&again.token, true, &tell).unwrap();
+        assert!(!badge.exists() && dir.join("mods/textures/brands/badges/code.luau").exists() && dir.join("mods/brands.asi").exists());
+        assert_eq!(rec.state(), library::State::On);
+
+        // An update keeps the choice and names the folder that is new.
+        let update = prepare("c.zip", &[("mods/textures/brands/hats/h.dds", b"hats")]);
+        assert_eq!(update.plan.parts.iter().filter(|p| p.new).map(|p| p.dir.as_str()).collect::<Vec<_>>(), ["mods/textures/brands/hats"]);
+        let rec = s.install_now(&update.token, true, &tell).unwrap();
+        assert!(!badge.exists() && dir.join("mods/textures/brands/hats/h.dds").exists());
+        assert_eq!((rec.left_out.len(), rec.parts.len()), (1, 3));
+
+        let back = prepare("d.zip", &[]);
+        leave(&back.token, &[]);
+        let rec = s.install_now(&back.token, true, &tell).unwrap();
+        assert!(badge.exists() && rec.left_out.is_empty() && rec.parts.is_empty());
+        // The backup of that change brings the choice back too.
+        s.library.restore(&rec.change, &tell).unwrap();
+        assert!(!badge.exists() && s.library.load().unwrap()[0].left_out.len() == 1);
+    }
+
+    #[test]
+    fn a_mod_without_any_part_left_is_stopped_but_stays_listed() {
+        let file = |rel: &str| plan::PlannedFile { src: rel.into(), root: plan::Root::Runner, rel: rel.into(), size: 1, slot: None, keep_existing: false };
+        let mut p = plan::Plan { files: vec![file("mods/stream/cars/a.zft"), file("mods/stream/cars/lod/b.zft")], ..Default::default() };
+        (p.needs.vise, p.needs.vfs) = (true, true);
+        plan::leave_out(&mut p, &["mods/stream/cars".into()], &[]);
+        assert_eq!((p.files.len(), p.needs.vise, p.game_problem.is_none()), (1, true, true));
+        plan::leave_out(&mut p, &["mods/stream/cars/lod".into()], &[]);
+        assert!(p.files.is_empty() && !p.needs.vise && !p.needs.vfs && p.game_problem.is_some() && p.problems.is_empty());
     }
 
     #[test]
@@ -4997,6 +5109,16 @@ mod tests {
         for odd in [json!({}), json!({ "oldest": null }), json!({ "oldest": "" }), json!({ "oldest": "9.0.0" })] {
             assert!(!too_old("1.0.1", "1.0.20", &odd), "{odd}");
         }
+    }
+
+    #[test]
+    fn an_update_that_did_not_go_through_is_remembered() {
+        let t = tempfile::tempdir().unwrap();
+        assert!(!update_failed(t.path(), "1.1.6"));
+        fs::write(update_tried(t.path()), "1.1.6").unwrap();
+        assert!(update_failed(t.path(), "1.1.6") && !update_failed(t.path(), "1.1.7"));
+        let said = |code| update_error(std::io::Error::from_raw_os_error(code).into()).to_string();
+        assert!(said(5) == UPDATE_STOPPED && said(225) == UPDATE_STOPPED && said(2) != UPDATE_STOPPED);
     }
 
     #[test]

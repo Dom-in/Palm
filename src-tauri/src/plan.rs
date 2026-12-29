@@ -62,6 +62,8 @@ pub struct Needs {
     pub scripthook: bool,
     pub vfs: bool,
     pub luau: bool,
+    /// Comes as a VISE package, which only a VISE that lists the feature loads.
+    pub packages: bool,
     /// Game builds the author names, with where that was read.
     pub builds: Option<(Vec<String>, String)>,
     pub other_mods: Vec<String>,
@@ -101,6 +103,22 @@ pub struct Plan {
     pub replace_game: Option<bool>,
     /// Why archives in the download cannot be placed: a title and what to do.
     pub game_problem: Option<(String, String)>,
+    /// Folders of textures and models the user can leave out.
+    pub parts: Vec<Part>,
+    /// The folders the user left out, also those this version does not have.
+    pub left_out: Vec<String>,
+}
+
+/// One folder below mods/stream or mods/textures.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Part {
+    pub dir: String,
+    pub files: usize,
+    pub size: u64,
+    pub left: bool,
+    /// Was not there when the user last chose.
+    pub new: bool,
 }
 
 const STREAM: &[&str] = &["zft", "zdr", "ztd", "zcd", "zdd", "zbn", "zmap", "ztyp", "zmt"];
@@ -147,8 +165,12 @@ fn is_paperwork(p: &str) -> bool {
     let stem = b.split(['.', '-', '_']).next().unwrap_or_default();
     ext(p) == "md"
         || b.ends_with("sums.txt")
-        || ["readme", "license", "licence", "notice", "changelog", "install", "credits", "channel", "version", "third"]
+        || ["readme", "license", "licence", "licenses", "notice", "notices", "changelog", "install", "credits", "channel", "version", "third"]
             .contains(&stem)
+}
+/// Text for the reader that no mod needs to work, in whatever folder it lies.
+pub fn is_paper(p: &str) -> bool {
+    is_paperwork(p) && ["md", "txt", "rst", "html", "pdf", ""].contains(&ext(p).as_str())
 }
 /// Parts of VISE that some mods pack along. Mixing them with the installed VISE breaks it.
 fn is_vise_part(p: &str) -> bool {
@@ -205,6 +227,7 @@ pub fn build(stage: &Path, r: &Runner, variant: Option<&str>, place: Place, own:
         return Ok(plan);
     }
 
+    let packed = packages(stage, &files, r, variant, &mut plan);
     // Folder roots that already follow the runner's layout: <root>/{mods,plugins,scripts}/...
     let mut roots: BTreeSet<String> = BTreeSet::new();
     for f in files.iter().filter(|f| !in_side_dir(f) && !is_vise_part(f) && (loadable(f) || STREAM.contains(&ext(f).as_str()) || ext(f) == "meta")) {
@@ -217,7 +240,9 @@ pub fn build(stage: &Path, r: &Runner, variant: Option<&str>, place: Place, own:
         }
     }
 
-    if !roots.is_empty() {
+    if packed {
+        // Placed as they are.
+    } else if !roots.is_empty() {
         // Some mods keep their own plugin inside the copy of VISE they pack. That folder
         // completes the mod; it is not another version to choose.
         let packs_vise = |root: &String| files.iter().any(|f| under(f, root).is_some_and(|s| s.eq_ignore_ascii_case("vise_core.dll")));
@@ -267,6 +292,116 @@ pub fn build(stage: &Path, r: &Runner, variant: Option<&str>, place: Place, own:
     Ok(plan)
 }
 
+/// The rules VISE has for a package's name. It becomes a folder, so nothing else may pass.
+fn package_id(id: &str) -> bool {
+    let low = id.to_ascii_lowercase();
+    let stem = low.split('.').next().unwrap_or_default();
+    let device = ["con", "prn", "aux", "nul"].contains(&stem) || (stem.len() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) && matches!(stem.as_bytes()[3], b'1'..=b'9'));
+    (1..=64).contains(&id.len())
+        && id.as_bytes()[0].is_ascii_alphanumeric()
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        && !id.ends_with('.')
+        && !id.contains("..")
+        && !["lib", "examples"].contains(&low.as_str())
+        && !device
+}
+
+/// Mods made as VISE packages: every folder with a `vise.mod.json` goes to `packages/<id>` as it is. Taken apart
+/// they do not work, because their scripts find their own files only there. False when there is none.
+fn packages(stage: &Path, files: &[String], r: &Runner, variant: Option<&str>, plan: &mut Plan) -> bool {
+    let mut all: Vec<(String, String)> = Vec::new();
+    let mut bad = false;
+    for f in files.iter().filter(|f| base(f) == runner::PACKAGE && !in_side_dir(f)) {
+        let text = fs::read_to_string(stage.join(f)).unwrap_or_default();
+        let m: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_default();
+        match m["id"].as_str().filter(|id| m["schema"] == "vise.mod.v1" && package_id(id)) {
+            Some(id) => all.push((parent(f).to_string(), id.to_string())),
+            None => bad = true,
+        }
+    }
+    if all.is_empty() {
+        if bad {
+            plan.problems.push("The mod's vise.mod.json is not valid, so VISE would not load it. Tell the mod's author.".into());
+        }
+        return bad;
+    }
+    // The same package twice: versions to choose from.
+    if all.iter().any(|(d, id)| all.iter().any(|(o, x)| o != d && x.eq_ignore_ascii_case(id))) {
+        let Some(root) = choose(all.iter().map(|(d, _)| d.clone()).collect(), Some(r), variant, plan) else { return true };
+        all.retain(|(d, _)| *d == root);
+    }
+    let home = runner::packages_beside(r.vise.as_ref().map_or("scripts", |v| v.scripts.as_str()));
+    // Beside the `packages` folder a mod may have files for the other folders.
+    let beside: BTreeSet<String> = all.iter().map(|(d, _)| parent(d)).filter(|p| base(p) == "packages").map(|p| parent(p).to_string()).collect();
+    for f in files {
+        let Some((rel, id)) = all.iter().find_map(|(d, id)| Some((under(f, d)?, id))) else {
+            if let Some(root) = beside.iter().find(|b| under(f, b).is_some()) {
+                laid_out(stage, f, root, r, plan);
+            }
+            continue;
+        };
+        if refuse(f, plan) || (is_paperwork(f) && !rel.contains('/')) {
+            continue;
+        }
+        // The manifest stands for the whole folder: with it the package is switched on and off.
+        let slot = rel.eq_ignore_ascii_case(runner::PACKAGE).then_some(Slot::Plugin);
+        push(stage, plan, f, Root::Runner, format!("{home}/{id}/{rel}"), slot);
+        let top = rel.split('/').next().unwrap_or_default().to_ascii_lowercase();
+        plan.needs.luau |= ext(f) == "luau";
+        plan.needs.vfs |= ["stream", "patches", "overrides", "ranges"].contains(&top.as_str());
+    }
+    plan.needs.vise = true;
+    plan.needs.packages = true;
+    true
+}
+
+/// The folder a file can be left out with: up to two levels below mods/stream or mods/textures. It depends on
+/// that file alone, so a choice still fits when an update adds folders. Code always stays.
+fn part_of(f: &PlannedFile) -> Option<String> {
+    let rel = match f.root {
+        Root::Native => f.rel.as_str(),
+        Root::Runner => f.rel.split_once('/').filter(|(top, _)| top.eq_ignore_ascii_case("mods"))?.1,
+        Root::Game => return None,
+    };
+    if f.slot.is_some() || loadable(rel) || left_out(rel) || is_program(rel) || ext(rel) == "lua" {
+        return None;
+    }
+    let dirs: Vec<&str> = parent(rel).split('/').collect();
+    let data = ["stream", "textures"].iter().any(|d| dirs[0].eq_ignore_ascii_case(d));
+    (data && dirs.len() > 1).then(|| format!("mods/{}", dirs[..dirs.len().min(3)].join("/")))
+}
+
+/// Take the folders in `wanted` out of the plan. `known`: the folders there were when the user chose them.
+pub fn leave_out(plan: &mut Plan, wanted: &[String], known: &[String]) {
+    if plan.framework.is_some() || plan.alone {
+        return;
+    }
+    let has = |list: &[String], dir: &str| list.iter().any(|w| w.eq_ignore_ascii_case(dir));
+    let mut parts: BTreeMap<String, Part> = BTreeMap::new();
+    plan.files.retain(|f| {
+        let Some(dir) = part_of(f) else { return true };
+        let left = has(wanted, &dir);
+        let new = !left && !known.is_empty() && !has(known, &dir);
+        let p = parts.entry(dir.to_lowercase()).or_insert(Part { dir, left, new, ..Default::default() });
+        p.files += 1;
+        p.size += f.size;
+        !left
+    });
+    plan.parts = parts.into_values().collect();
+    plan.left_out = wanted.to_vec();
+    if !plan.parts.iter().any(|p| p.left) {
+        return;
+    }
+    // Only these files needed VISE's file overrides, and without code nothing else needs VISE.
+    if plan.needs.vfs && !plan.files.iter().any(|f| f.root == Root::Runner && f.rel.to_ascii_lowercase().starts_with("mods/")) {
+        plan.needs.vfs = false;
+        plan.needs.vise &= plan.files.iter().any(|f| loadable(&f.rel));
+    }
+    if plan.files.is_empty() && plan.game.is_empty() && plan.game_problem.is_none() {
+        plan.game_problem = Some(("Nothing left to install".into(), "You left out every part of this mod. Choose at least one.".into()));
+    }
+}
+
 /// Match .rpf files in the download to the game's own archives. They are placed only once
 /// the user has said yes (`replace`), because this changes the game itself.
 pub fn game_archives(plan: &mut Plan, stage: &Path, game: Option<&Path>, wanted: Option<&str>, replace: Option<bool>) -> Result<()> {
@@ -274,7 +409,7 @@ pub fn game_archives(plan: &mut Plan, stage: &Path, game: Option<&Path>, wanted:
         return Ok(());
     }
     // Inside a `mods` folder a loader reads the archive itself, so the game stays as it is.
-    let for_loader = |f: &str| parent(f).split('/').any(|d| ["mods", "plugins", "scripts"].contains(&d.to_ascii_lowercase().as_str()));
+    let for_loader = |f: &str| parent(f).split('/').any(|d| ["mods", "plugins", "scripts", "packages"].contains(&d.to_ascii_lowercase().as_str()));
     let mut found: Vec<String> =
         fsx::walk(stage)?.into_iter().filter(|f| ext(f) == "rpf" && !in_side_dir(f) && !for_loader(f)).collect();
     if let Some(v) = &plan.variant {
@@ -375,7 +510,8 @@ pub(crate) fn no_mod(stage: &Path, files: &[String]) -> bool {
             ["mods", "plugins", "scripts"].contains(&dir.as_str())
                 || base(f) == "vicehook.dll"
                 || lib.exports("vise_plugin_init")
-                || lib.imports.iter().any(|i| i.eq_ignore_ascii_case("vicehook.dll") || i.to_ascii_lowercase().starts_with("scripthook"))
+                || lib.imports_from("vicehook.dll")
+                || lib.imports.iter().any(|i| i.to_ascii_lowercase().starts_with("scripthook"))
         }
         e => STREAM.contains(&e),
     })
@@ -708,7 +844,7 @@ fn inspect_libraries(stage: &Path, plan: &mut Plan) {
         match pe::inspect(&stage.join(&f.src)) {
             Some(p) => {
                 // Helpers no loader touches, such as .NET libraries, may be built differently.
-                if !p.x64 && f.slot.is_some() {
+                if !p.x64 && (f.slot.is_some() || (plan.needs.packages && ext(&f.src) == "asi")) {
                     plan.not_x64.push(f.rel.clone());
                 }
                 plan.needs.vicehook |= p.imports_from("vicehook.dll");
@@ -818,6 +954,43 @@ mod tests {
         p.files.iter().map(|f| format!("{:?}:{}", f.root, f.rel)).collect()
     }
 
+    const SHOP: &str = r#"{"schema": "vise.mod.v1", "id": "better_shopping", "entry": "scripts/main.luau", "plugins": ["plugins/better-shopping.asi"]}"#;
+
+    // As Better Shopping 1.1.0 is packed.
+    #[test]
+    fn a_vise_package_stays_in_one_folder() {
+        let p = plan_for(&[
+            ("packages/better_shopping/vise.mod.json", SHOP),
+            ("packages/better_shopping/plugins/better-shopping.asi", "MZ"),
+            ("packages/better_shopping/scripts/main.luau", ""),
+            ("packages/better_shopping/scripts/lib/stores.luau", ""),
+            ("packages/better_shopping/assets/check.png", ""),
+            ("packages/better_shopping/README.md", "x"),
+            ("packages/better_shopping/setup.exe", "MZ"),
+        ], None);
+        let at = |f: &str| format!("Runner:packages/better_shopping/{f}");
+        assert_eq!(rels(&p).into_iter().collect::<BTreeSet<_>>(), ["assets/check.png", "plugins/better-shopping.asi", "scripts/lib/stores.luau", "scripts/main.luau", "vise.mod.json"].map(at).into());
+        assert!(p.files.iter().all(|f| f.slot.is_some() == f.rel.ends_with("vise.mod.json")));
+        assert!(p.needs.vise && p.needs.luau && p.needs.packages && !p.needs.vfs);
+        // The folder in the download may have any name; VISE wants the id.
+        let p = plan_for(&[("Shop-1.1/vise.mod.json", SHOP), ("Shop-1.1/scripts/main.luau", ""), ("Shop-1.1/stream/a.zft", "")], None);
+        assert!(rels(&p).contains(&at("scripts/main.luau")) && p.needs.vfs);
+        // Files for the other folders come along, and two versions are a choice.
+        let p = plan_for(&[("packages/better_shopping/vise.mod.json", SHOP), ("mods/hook.asi", "MZ")], None);
+        assert!(rels(&p).contains(&"Native:hook.asi".to_string()));
+        let p = plan_for(&[("a/vise.mod.json", SHOP), ("b/vise.mod.json", SHOP)], None);
+        assert_eq!((p.variants.len(), p.files.len()), (2, 0));
+    }
+
+    #[test]
+    fn a_package_cannot_name_a_folder_elsewhere() {
+        for id in ["../x", "a/b", "", ".disabled", "con", "com1.x", "a..b", "a.", "lib"] {
+            let p = plan_for(&[("p/vise.mod.json", &SHOP.replace("better_shopping", id)), ("p/scripts/main.luau", "")], None);
+            assert!(p.files.is_empty() && p.problems.len() == 1, "{id}");
+        }
+        assert!(package_id("vise_trailer") && package_id("comet") && package_id("a.b-1"));
+    }
+
     // Layouts below copy real releases: Pool+, Radio Wheel, Palmshift, MKTrainerVI, Kerosene.
     #[test]
     fn runner_shaped_archives_keep_their_layout() {
@@ -901,6 +1074,21 @@ mod tests {
         assert!(!allowed(&kit, false).alone && allowed(&kit, true).alone);
         assert!(!allowed(&[("mods/Radio.dll", "MZ"), ("Radio.exe", "MZ")], false).alone);
         assert_eq!((program_dir("github:A/B.c"), program_dir("file:con")), ("mod-a-b-c".into(), "mod-con".into()));
+    }
+
+    // As Enhanced Gore 1.5.1, whose README wants it in plugins with VISE and in mods with ViceHook.
+    #[test]
+    fn a_mod_that_loads_vicehook_late_goes_where_vicehook_is() {
+        let (t, exe) = runner::tests::fixture();
+        let dir = exe.parent().unwrap();
+        let stage = t.path().join("gore");
+        fs::create_dir_all(&stage).unwrap();
+        pe::tests::delays_vicehook(&stage.join("EnhancedGore.asi"));
+        let place = || rels(&build(&stage, &runner::inspect(&exe, None, None).unwrap(), None, Place::Auto, None).unwrap());
+        fs::write(dir.join("ViceHook.dll"), "MZ").unwrap();
+        assert_eq!(place(), ["Runner:plugins/EnhancedGore.asi"]);
+        fs::write(dir.join("mods/ViceHook.dll"), "MZ").unwrap();
+        assert_eq!(place(), ["Native:EnhancedGore.asi"]);
     }
 
     #[test]
