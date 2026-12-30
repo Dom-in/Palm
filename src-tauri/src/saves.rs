@@ -361,7 +361,7 @@ pub fn may_be_a_mod(file: &str, system: &Path) -> bool {
     static KNOWN: LazyLock<Regex> = LazyLock::new(|| {
         // The runner and its parts, graphics drivers and programs that draw over games. Loaders are in nearly every report.
         Regex::new(
-            r"(?i)^(?:larp|vodka|tequila|shadder|suspect-image-|suspect-classic|suspect-native|victory-suspect|sdl\d|d3d|dx|sl\.|nvngx|nvwgf|nvapi|nvoglv|nvgpucomp|nvmemmap|nvcuda|nvppe|nvldumd|nvrtum|amdxc|amdxn|amd_|amdihk|atiu|atidx|aticfx|igd|igc|igx|intel|libxess|xess|msvc|vcruntime|ucrt|concrt|gameoverlay|rtss|discord|graphics-hook|steam|eos|vise_core\.|vicehook\.)",
+            r"(?i)^(?:larp|vodka|tequila|shadder|suspect-image-|suspect-classic|suspect-native|victory-suspect|sdl\d|d3d|dx|sl\.|nvngx|nvwgf|nvapi|nvoglv|nvgpucomp|nvmemmap|nvcuda|nvppe|nvldumd|nvrtum|nvpresent|amdxc|amdxn|amd_|amdihk|atiu|atidx|aticfx|igd|igc|igx|intel|libxess|xess|msvc|vcruntime|ucrt|concrt|gameoverlay|rtss|discord|graphics-hook|medal-hook|steam|eos|vise_core\.|vicehook\.)",
         )
         .unwrap()
     });
@@ -609,7 +609,7 @@ mod tests {
         assert!(!parse_crash(before).unwrap().incomplete, "only the last crash counts");
         assert_eq!(parse_crash(""), None);
         // From a real report: the mod was no longer in the mods folder.
-        let real = "unix time 300, process 4\nlarp: unhandled exception 0x80000003 at larp-image-b99f876b74d4a77f.dll+0x3bf4\n  #0  larp-image-b99f876b74d4a77f.dll+0x3bf4\n  #8  bbc_mods.dll+0x8e94a\n  #15 vodka.exe+0x2a9c2e\n  #16 KERNEL32.DLL+0x2dda7\n  #17 ntdll.dll+0xc9c6c\n  #18 nvwgf2umx.dll+0x1\n  #19 D3D12Core.dll+0x1\n";
+        let real = "unix time 300, process 4\nlarp: unhandled exception 0x80000003 at larp-image-b99f876b74d4a77f.dll+0x3bf4\n  #0  larp-image-b99f876b74d4a77f.dll+0x3bf4\n  #8  bbc_mods.dll+0x8e94a\n  #15 vodka.exe+0x2a9c2e\n  #16 KERNEL32.DLL+0x2dda7\n  #17 ntdll.dll+0xc9c6c\n  #18 nvwgf2umx.dll+0x1\n  #19 D3D12Core.dll+0x1\n  #20 medal-hook64-v2.dll+0x1\n  #21 nvpresent64.dll+0x1\n";
         let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
         let odd: Vec<_> = parse_crash(real).unwrap().files.into_iter().filter(|f| may_be_a_mod(f, &system)).collect();
         assert_eq!(odd, ["bbc_mods.dll"]);

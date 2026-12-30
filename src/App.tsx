@@ -437,6 +437,20 @@ export function App() {
     return () => clearInterval(t);
   }, [auto, updatePalm]);
 
+  // Palm may stay open for days, so mods are looked at again when it comes to the front, at most once an hour.
+  const refresh = boot?.settings.refreshOnStart && boot.settings.onboarded;
+  const askedAt = useRef(Date.now());
+  useEffect(() => {
+    if (!refresh) return;
+    const again = () => {
+      if (Date.now() - askedAt.current < 3600_000) return;
+      askedAt.current = Date.now();
+      void api.checkUpdates(false).then(setUpdates, () => {});
+    };
+    window.addEventListener("focus", again);
+    return () => window.removeEventListener("focus", again);
+  }, [refresh]);
+
   // Vodka may have been started, or mods changed, while another window was in front.
   useEffect(() => {
     const back = () => void reload();
@@ -514,6 +528,7 @@ export function App() {
         checkUpdates: async () => {
           await attempt(async () => {
             const u = await api.checkUpdates(true);
+            askedAt.current = Date.now();
             setUpdates(u);
             const mine = Object.entries(u.updates).filter(([id]) => here(id, installed));
             const n = mine.filter(([, x]) => !x.kept).length;

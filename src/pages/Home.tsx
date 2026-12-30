@@ -389,7 +389,7 @@ export function Home() {
             <h2 id="ctl-updates">{t("Updates")}</h2>
           </div>
           <p className={updates.length ? "lit" : "soft"}>
-            {updates.length ? tn(updates.length, "1 update ready", "{n} updates ready") : s.updates ? t("Your mods are up to date") : t("Not checked yet")}
+            {updates.length ? tn(updates.length, "1 update ready", "{n} updates ready") : s.updates?.errors.length ? t("Palm could not check every mod for updates") : s.updates ? t("Your mods are up to date") : t("Not checked yet")}
           </p>
           <div className="row">
             {bulk.length > 0 && (

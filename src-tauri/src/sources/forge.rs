@@ -148,6 +148,11 @@ fn repo_path(repo: &str) -> Result<()> {
 }
 
 pub async fn releases(net: &Net, m: &ModInfo, fresh: bool) -> Result<Vec<Release>> {
+    releases_or_old(net, m, fresh).await.map(|(list, _)| list)
+}
+
+/// The releases, and why they are only an earlier answer when the source could not be asked now.
+pub async fn releases_or_old(net: &Net, m: &ModInfo, fresh: bool) -> Result<(Vec<Release>, Option<String>)> {
     repo_path(&m.repo)?;
     let url = match m.forge.as_str() {
         "github" => format!("https://api.github.com/repos/{}/releases?per_page=10", m.repo),
@@ -157,14 +162,14 @@ pub async fn releases(net: &Net, m: &ModInfo, fresh: bool) -> Result<Vec<Release
         "gitlab" => format!("https://gitlab.com/api/v4/projects/{}/releases?per_page=10", m.repo.replace('/', "%2F")),
         other => bail!("Palm cannot look up downloads on {other}. Open the mod's page instead."),
     };
-    let json = match net.json::<Value>(&url, 1800, fresh).await {
-        Ok((json, _)) => json,
+    let (json, body) = match net.json::<Value>(&url, 1800, fresh).await {
+        Ok(x) => x,
         // Nothing saved and the API's limit is used up. If the website does not help, the limit is the reason to show.
-        Err(e) if m.forge == "github" && net.waiting("api.github.com").is_some() => return latest_page(net, m, fresh).await.map(|r| vec![r]).map_err(|_| e),
+        Err(e) if m.forge == "github" && net.waiting("api.github.com").is_some() => return latest_page(net, m, fresh).await.map(|r| (vec![r], None)).map_err(|_| e),
         Err(e) => return Err(e),
     };
     let list = json.as_array().context("Unexpected release list")?;
-    Ok(list.iter().filter(|r| r["draft"] != true).map(|r| read_release(r, m.forge == "gitlab")).collect())
+    Ok((list.iter().filter(|r| r["draft"] != true).map(|r| read_release(r, m.forge == "gitlab")).collect(), body.stale))
 }
 
 /// The newest full release, or without one the newest test version, as GitHub's website shows it, which does not count against the API's limit.

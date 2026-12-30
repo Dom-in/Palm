@@ -2032,6 +2032,7 @@ async fn check_updates(s: Tauri<'_, App>, fresh: bool) -> Res<Updates> {
 /// Without `fresh`, answers up to half an hour old will do.
 pub(crate) async fn updates_now(s: &App, fresh: bool) -> Result<Updates> {
     let mut out = Updates { updates: BTreeMap::new(), errors: vec![] };
+    let mut failed: BTreeMap<String, Vec<String>> = BTreeMap::new();
     // Files changed since install, such as a translation, are kept from now on. Skipped while files are being changed.
     if let Ok(_one) = s.claim(false) {
         match s.library.note_changes() {
@@ -2047,7 +2048,7 @@ pub(crate) async fn updates_now(s: &App, fresh: bool) -> Result<Updates> {
                 out.updates.insert(r.id, u);
             }
             Ok(None) => {}
-            Err(e) => out.errors.push(format!("{}: {e:#}", r.info.name)),
+            Err(e) => failed.entry(format!("{e:#}")).or_default().push(r.info.name),
         }
     }
     // VISE or ViceHook put there by hand still has a version to compare. One that is off is not worth a notice.
@@ -2059,10 +2060,12 @@ pub(crate) async fn updates_now(s: &App, fresh: bool) -> Result<Updates> {
                     out.updates.insert(format!("foundation:{}", f.id), u);
                 }
                 Ok(None) => {}
-                Err(e) => out.errors.push(format!("{}: {e:#}", f.name)),
+                Err(e) => failed.entry(format!("{e:#}")).or_default().push(f.name.to_string()),
             }
         }
     }
+    // Without a connection every mod fails for the same reason, which is told once.
+    out.errors = failed.into_iter().map(|(why, names)| if let [one] = &names[..] { format!("{one}: {why}") } else { why }).collect();
     Ok(out)
 }
 
@@ -2097,8 +2100,13 @@ async fn newer(s: &App, src: &ModInfo, uid: &str, have: &str, kept: bool, fresh:
         let tag = listed.as_ref().and_then(|m| m.version.clone()).filter(|v| is_newer(v, have));
         return Ok(tag.map(|tag| Update { tag, at: listed.and_then(|m| m.updated), kept }));
     }
-    let list = forge::releases(&s.net, src, fresh).await?;
-    Ok(newer_release(&list, have).map(|n| Update { tag: n.tag.clone(), at: n.at.clone(), kept }))
+    let (list, old) = forge::releases_or_old(&s.net, src, fresh).await?;
+    let found = newer_release(&list, have).map(|n| Update { tag: n.tag.clone(), at: n.at.clone(), kept });
+    // An earlier answer can still show an update, but not that there is none. A page that is gone (404) has none.
+    match old {
+        Some(why) if found.is_none() && !why.contains("(404)") => bail!(why),
+        _ => Ok(found),
+    }
 }
 
 fn is_test_version(list: &[forge::Release], tag: &str) -> bool {
@@ -5206,6 +5214,24 @@ mod tests {
         let l = list(&[("v0.4.0", false), ("v0.4.0-rc.2", true)]);
         assert_eq!(offered(&l, "v0.4.0-rc.2").as_deref(), Some("v0.4.0"));
         assert_eq!(offered(&l, "v0.4.0"), None);
+    }
+
+    #[tokio::test]
+    async fn an_old_answer_never_says_there_is_no_update() {
+        let t = tempfile::tempdir().unwrap();
+        let app = App::open(t.path().join("data"), true, &|| Box::new(|_| {})).unwrap();
+        let url = "https://api.github.com/repos/a/b/releases?per_page=10";
+        let saved = t.path().join("data/cache").join(hex::encode(<sha2::Sha256 as sha2::Digest>::digest(url)));
+        fs::create_dir_all(saved.parent().unwrap()).unwrap();
+        fs::write(&saved, r#"[{"tag_name":"v1.2.1","assets":[{"name":"m.zip","browser_download_url":"https://x/m.zip"}]}]"#).unwrap();
+        let asked = |at: u64| fs::write(saved.with_extension("json"), serde_json::json!({ "url": url, "etag": null, "at": at }).to_string()).unwrap();
+        app.net.hold("api.github.com");
+        let m = ModInfo { uid: "github:a/b".into(), forge: "github".into(), repo: "a/b".into(), ..Default::default() };
+        asked(crate::net::unix());
+        assert!(newer(&app, &m, &m.uid, "v1.2.1", false, false).await.unwrap().is_none(), "asked just now");
+        asked(0);
+        assert!(newer(&app, &m, &m.uid, "v1.2.1", false, false).await.is_err());
+        assert_eq!(newer(&app, &m, &m.uid, "v1.2.0", false, false).await.unwrap().unwrap().tag, "v1.2.1");
     }
 
     #[test]

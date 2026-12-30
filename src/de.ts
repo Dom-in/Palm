@@ -842,6 +842,7 @@ export const de: Record<string, string> = {
   "none yet": "noch keine",
   "{n} to check": "{n} prüfen",
   "Set up a runner first.": "Richte zuerst einen Runner ein.",
+  "Palm could not check every mod for updates": "Palm konnte nicht jede Mod auf Updates prüfen",
   "Your mods are up to date": "Deine Mods sind aktuell",
   "Not checked yet": "Noch nicht geprüft",
   "1 update ready": "1 Update bereit",

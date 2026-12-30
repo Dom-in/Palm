@@ -181,6 +181,7 @@ export const zh: Record<string, string> = {
   "none yet": "暂无",
   "{n} to check": "{n} 个待检查",
   "Set up a runner first.": "请先设置一个运行器。",
+  "Palm could not check every mod for updates": "Palm 无法检查所有模组的更新",
   "Your mods are up to date": "你的模组都是最新版",
   "Not checked yet": "尚未检查",
   "1 update ready": "1 个更新就绪",
