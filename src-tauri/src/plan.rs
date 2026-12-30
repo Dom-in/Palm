@@ -262,6 +262,7 @@ pub fn build(stage: &Path, r: &Runner, variant: Option<&str>, place: Place, own:
                     }
                     laid_out(stage, f, root, r, &mut plan);
                 }
+                named_folders(stage, &files, root, r, &mut plan);
             }
             let Plan { files: placed, skipped, .. } = &mut plan;
             skipped.retain(|(s, _)| !placed.iter().any(|p| p.src == *s));
@@ -583,6 +584,36 @@ fn script_beside(rel: &str, beside: &str) -> bool {
     match rel.split_once('/') {
         None => ext(rel) == "luau",
         Some((top, _)) => !["mods", "plugins", "scripts"].contains(&top.to_ascii_lowercase().as_str()) && !in_side_dir(rel) && !loadable(rel) && beside.contains(rel),
+    }
+}
+
+/// Folders beside `plugins` that a plugin there names as a path, such as `menu-sounds` for MenuSounds.asi. It looks
+/// for them beside its own folder. A folder no plugin names, such as pictures for the reader, stays out.
+fn named_folders(stage: &Path, files: &[String], root: &str, r: &Runner, plan: &mut Plan) {
+    let mut free: BTreeMap<&str, Vec<(&String, &str)>> = BTreeMap::new();
+    for f in files {
+        let Some(rel) = under(f, root).filter(|rel| !in_side_dir(rel) && !loadable(rel) && !is_paper(rel)) else { continue };
+        let Some((top, _)) = rel.split_once('/').filter(|(t, _)| !["mods", "plugins", "scripts"].contains(&t.to_ascii_lowercase().as_str())) else { continue };
+        if !plan.files.iter().any(|p| p.src == *f) {
+            free.entry(top).or_default().push((f, rel));
+        }
+    }
+    if free.is_empty() {
+        return;
+    }
+    let plugins: Vec<Vec<u8>> = plan.files.iter().filter(|p| p.slot == Some(Slot::Plugin) && under(&p.src, root).is_some()).filter_map(|p| fs::read(stage.join(&p.src)).ok()).collect();
+    let home = r.vise.as_ref().map_or("", |v| parent(&v.plugins));
+    for (top, inside) in free {
+        let names = ["\\", "/"].iter().flat_map(|c| [format!("{c}{top}"), format!("{top}{c}")]);
+        let forms: Vec<Vec<u8>> = names.flat_map(|n| [n.encode_utf16().flat_map(u16::to_le_bytes).collect(), n.into_bytes()]).collect();
+        if !plugins.iter().any(|b| forms.iter().any(|n| b.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n)))) {
+            continue;
+        }
+        for (f, rel) in inside {
+            if !refuse(f, plan) {
+                push(stage, plan, f, Root::Runner, if home.is_empty() { rel.into() } else { format!("{home}/{rel}") }, None);
+            }
+        }
     }
 }
 
@@ -998,6 +1029,17 @@ mod tests {
         assert_eq!(rels(&p), ["Runner:plugins/PoolPlus.asi", "Runner:plugins/PoolPlus.ini", "Runner:scripts/hud.luau"]);
         assert!(p.needs.vise && p.needs.luau);
         assert_eq!(p.needs.vise_min.unwrap().0, "0.5.0");
+    }
+
+    // Vice City menu sounds: its plugin reads the folder beside `plugins`, which was dropped without a word.
+    #[test]
+    fn a_folder_the_plugin_names_comes_along() {
+        let wide: String = "MZ..\\menu-sounds\0".chars().flat_map(|c| [c, '\0']).collect();
+        let files = |asi| [("V/plugins/M.asi", asi), ("V/menu-sounds/hover.wav", "x"), ("V/menu-sounds/README.txt", "x"), ("V/menu-sounds/run.bat", "x"), ("V/menu-sounds/src/m.cpp", ""), ("V/pictures/a.png", "x")];
+        for asi in [wide.as_str(), "MZ..menu-sounds/hover.wav"] {
+            assert_eq!(rels(&plan_for(&files(asi), None)), ["Runner:plugins/M.asi", "Runner:menu-sounds/hover.wav"]);
+        }
+        assert_eq!(rels(&plan_for(&files("MZ menu-sounds"), None)), ["Runner:plugins/M.asi"], "only a path counts");
     }
 
     // Radio Subtitles keeps its script and the font it loads beside `plugins`; its own installer puts both in `scripts`.

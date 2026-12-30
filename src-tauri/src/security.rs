@@ -141,7 +141,7 @@ mod tests {
     fn run(r: &Runner, stage: &Path, info: &ModInfo) -> Report {
         let plan = plan::build(stage, r, None, Place::Auto, None).unwrap();
         let targets = library::targets(r, &plan, None).unwrap();
-        compat::full(&Candidate { info, plan: &plan, stage, targets: &targets, integrity: Integrity::NoChecksum, looked: None }, &Env::new(Some(r), None, &[], &[]))
+        compat::full(&Candidate { info, version: None, plan: &plan, stage, targets: &targets, integrity: Integrity::NoChecksum, looked: None }, &Env::new(Some(r), None, &[], &[]))
     }
 
     #[test]
@@ -157,7 +157,7 @@ mod tests {
         let c = |plan: &plan::Plan, to: &[std::path::PathBuf], r: &Runner| {
             let mut out = Report::default();
             let info = ModInfo { source: "gta6mods".into(), ..Default::default() };
-            check(&Candidate { info: &info, plan, stage: &stage, targets: to, integrity: Integrity::Verified, looked: None }, r, &Env::new(Some(r), None, &[], &[]), &mut out);
+            check(&Candidate { info: &info, version: None, plan, stage: &stage, targets: to, integrity: Integrity::Verified, looked: None }, r, &Env::new(Some(r), None, &[], &[]), &mut out);
             out.findings.iter().any(|f| f.security && f.level == Level::Block && f.title == "Would replace part of the runner")
         };
         let file = plan::PlannedFile { src: "engine.dat".into(), root: Root::Runner, rel: "engine.dat".into(), size: 6, slot: None, keep_existing: false };

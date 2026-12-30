@@ -30,6 +30,9 @@ export function again({ record: r }: Installed, items: Item[]): Target | null {
 
 class Cancelled extends Error {}
 
+/** A finished download whose file is gone. Word for word as in downloads.rs. */
+const MOVED = "The downloaded file was moved or deleted";
+
 const NO_PARTS = en("This version has no folders that can be left out.");
 
 /** What the core says when its last look, right before the install, finds something to decide. Word for word as in app.rs. */
@@ -121,8 +124,23 @@ export function useInstaller(onInstalled: (name: string, added: string[]) => Pro
     async (t: Target): Promise<Review | null> => {
       let { from, tag } = t;
       let refreshed = false;
+      /** A download to start over, and whether that was tried. */
+      let [restart, restarted] = ["", false];
+      const arrived = (id: string) =>
+        new Promise<void>((ok, no) => {
+          waiting.current.set(id, { key: t.key, ok, no });
+          // It may have finished before anyone was listening.
+          void api.downloads().then(onDownloads, no);
+        });
       for (;;) {
         try {
+          if (restart) {
+            const id = restart;
+            restart = "";
+            set(t.key, { phase: "download", pct: 0 });
+            await api.downloadAction(id, "start");
+            await arrived(id);
+          }
           if (!from) {
             const d = await api.download(t.key, tag, t.asset);
             if (!d.id) {
@@ -132,13 +150,8 @@ export function useInstaller(onInstalled: (name: string, added: string[]) => Pro
               if (!a || typeof a === "string" || !("path" in a)) return null;
               from = { page: { uid: t.key, path: a.path } };
             } else {
-              const id = d.id;
-              await new Promise<void>((ok, no) => {
-                waiting.current.set(id, { key: t.key, ok, no });
-                // It may have finished before anyone was listening.
-                void api.downloads().then(onDownloads, no);
-              });
-              from = { download: id };
+              await arrived(d.id);
+              from = { download: d.id };
             }
           }
           set(t.key, { phase: "verify", pct: 1 });
@@ -161,6 +174,11 @@ export function useInstaller(onInstalled: (name: string, added: string[]) => Pro
             set(t.key, { phase: "start", pct: 0 });
             // Palm removed its own download when it blocked the mod.
             if (from && "download" in from) from = undefined;
+            continue;
+          }
+          // Deleted while Palm was open: the same file is downloaded again, once.
+          if (why === MOVED && from && "download" in from && !restarted) {
+            [restart, restarted] = [from.download, true];
             continue;
           }
           if (e instanceof Cancelled || !why.startsWith("Windows Security")) throw e;

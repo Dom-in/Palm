@@ -5603,10 +5603,6 @@ main > .tools + .week {
   justify-content: center;
 }
 .pack-lines,
-.pack-warns {
-  display: grid;
-  gap: 10px;
-}
 .pack-lines li {
   display: flex;
   align-items: center;
@@ -5656,6 +5652,35 @@ main > .tools + .week {
   align-items: center;
   gap: 10px;
   color: var(--yellow);
+}
+.pack-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 6px 14px;
+  padding: 7px 0;
+  border-top: 1px solid rgb(255 255 255 / 0.07);
+}
+.pack-row > details {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.pack-row summary {
+  padding: 5px 0;
+  overflow-wrap: anywhere;
+}
+.pack-row summary > * {
+  margin-right: 10px;
+}
+.pack-row summary small {
+  margin-left: 6px;
+}
+.pack-row .pack-prog {
+  margin: 6px 0;
+}
+.pack-row .pack-pick .btn {
+  padding: 5px 10px;
+  font-size: 13px;
 }
 .pack-prog {
   padding: 10px 12px;

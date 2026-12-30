@@ -493,67 +493,75 @@ function Warning({ mod, scan, pick, onPick }: { mod: PackMod; scan: Scan; pick: 
   const s = useStore();
   const listed = s.catalogue?.mods.find((m) => m.uid === mod.uid);
   const page = listed?.repoUrl || listed?.page || (mod.uid.startsWith("github:") ? `https://github.com/${mod.uid.slice(7)}` : "");
+  const programs = toDecide(scan);
+  const whyOf = (file: string) => mod.programs.find((x) => x.file.toLowerCase() === file.toLowerCase())?.why;
   return (
-    <li className="pack-warn">
-      <header>
-        <ShieldAlert size={20} aria-hidden />
-        <b>{t("{name} comes with a program", { name: listed?.name ?? mod.name })}</b>
-      </header>
-      {toDecide(scan).map((p) => {
-        const why = mod.programs.find((x) => x.file.toLowerCase() === p.file.toLowerCase())?.why;
-        return (
-          <div key={p.file} className="pack-prog">
-            <p>
-              <code className="path">{p.file}</code> <small>{size(p.size)}</small>
-            </p>
-            <dl className="facts">
-              <div>
-                <dt>{t("Why it is there")}</dt>
-                <dd>{why ? t("The modpack's creator says: “{why}”", { why }) : t("The modpack's creator did not mention it.")}</dd>
-              </div>
-              <div>
-                <dt>{t("What it does")}</dt>
-                <dd>
-                  {p.said ? t("The mod's author says: “{why}”", { why: p.said }) : t(KIND[p.kind])}{" "}
-                  {!p.said && p.kind === "unknown" ? t("Its purpose cannot be verified. Do not assume it is safe.") : t("Palm cannot verify this.")}
-                </dd>
-              </div>
-              <div>
-                <dt>{t("Is it needed?")}</dt>
-                <dd>{t(PLACE[p.place])}</dd>
-              </div>
-            </dl>
-          </div>
-        );
-      })}
-      <p className="soft">{t("Do not run it unless the mod's author tells you to and you trust them. A program can steal passwords or delete files. Palm never starts it, but the mod may.")}</p>
-      <div className="row">
-        {page && (
-          <Button kind="quiet" icon={<ExternalLink size={14} />} onClick={() => void s.attempt(() => api.openUrl(page))}>
-            {t("Open its page")}
-          </Button>
-        )}
-        {scan.sha256 && (
-          <Button kind="quiet" icon={<ExternalLink size={14} />} title={t("What other antivirus programs say about this download. Only its checksum is sent.")} onClick={() => void s.attempt(() => api.openUrl(`https://www.virustotal.com/gui/file/${scan.sha256}`))}>
-            {t("Antivirus results")}
-          </Button>
-        )}
-        {onPick && (
-          <span className="pack-pick" role="group" aria-label={t("Your decision about {name}", { name: mod.name })}>
-            <Button aria-pressed={pick === "skip"} onClick={() => onPick("skip")}>
-              {t("Leave this mod out")}
+    <li className="pack-row">
+      <details>
+        <summary>
+          <b>{listed?.name ?? mod.name}</b>
+          {programs.map((p) => (
+            <span key={p.file}>
+              <code title={p.file}>{p.file.split("/").pop()}</code>
+              {!whyOf(p.file) && <small>{t("The modpack's creator did not mention it.")}</small>}
+            </span>
+          ))}
+        </summary>
+        {programs.map((p) => {
+          const why = whyOf(p.file);
+          return (
+            <div key={p.file} className="pack-prog">
+              <p>
+                <code className="path">{p.file}</code> <small>{size(p.size)}</small>
+              </p>
+              <dl className="facts">
+                <div>
+                  <dt>{t("Why it is there")}</dt>
+                  <dd>{why ? t("The modpack's creator says: “{why}”", { why }) : t("The modpack's creator did not mention it.")}</dd>
+                </div>
+                <div>
+                  <dt>{t("What it does")}</dt>
+                  <dd>
+                    {p.said ? t("The mod's author says: “{why}”", { why: p.said }) : t(KIND[p.kind])}{" "}
+                    {!p.said && p.kind === "unknown" ? t("Its purpose cannot be verified. Do not assume it is safe.") : t("Palm cannot verify this.")}
+                  </dd>
+                </div>
+                <div>
+                  <dt>{t("Is it needed?")}</dt>
+                  <dd>{t(PLACE[p.place])}</dd>
+                </div>
+              </dl>
+            </div>
+          );
+        })}
+        <div className="row">
+          {page && (
+            <Button kind="quiet" icon={<ExternalLink size={14} />} onClick={() => void s.attempt(() => api.openUrl(page))}>
+              {t("Open its page")}
             </Button>
-            {toDecide(scan).every((p) => p.place !== "alone") && (
-              <Button aria-pressed={pick === "without"} title={t("Palm installs the mod and leaves the program out.")} onClick={() => onPick("without")}>
-                {t("Install without the program")}
-              </Button>
-            )}
-            <Button aria-pressed={pick === "allow"} title={t("Also for its later updates. You can take this back in Settings, Behaviour.")} onClick={() => onPick("allow")}>
-              {t("Install it with the program")}
+          )}
+          {scan.sha256 && (
+            <Button kind="quiet" icon={<ExternalLink size={14} />} title={t("What other antivirus programs say about this download. Only its checksum is sent.")} onClick={() => void s.attempt(() => api.openUrl(`https://www.virustotal.com/gui/file/${scan.sha256}`))}>
+              {t("Antivirus results")}
             </Button>
-          </span>
-        )}
-      </div>
+          )}
+        </div>
+      </details>
+      {onPick && (
+        <span className="pack-pick" role="group" aria-label={t("Your decision about {name}", { name: mod.name })}>
+          <Button aria-pressed={pick === "skip"} title={t("Leave this mod out")} onClick={() => onPick("skip")}>
+            {t("Leave out")}
+          </Button>
+          {programs.every((p) => p.place !== "alone") && (
+            <Button aria-pressed={pick === "without"} title={t("Palm installs the mod and leaves the program out.")} onClick={() => onPick("without")}>
+              {t("Without program")}
+            </Button>
+          )}
+          <Button aria-pressed={pick === "allow"} title={t("Also for its later updates. You can take this back in Settings, Behaviour.")} onClick={() => onPick("allow")}>
+            {t("With program")}
+          </Button>
+        </span>
+      )}
     </li>
   );
 }
@@ -813,11 +821,18 @@ function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
           )
         )}
         {risky.length > 0 && (
-          <ul className="pack-warns">
-            {risky.map((m) => (
-              <Warning key={m.uid} mod={m} scan={scans[m.uid]!} pick={pickOf(m.uid)} onPick={coming.includes(m) && !(run && !run.over) ? (p) => setPicks((all) => ({ ...all, [m.uid]: p })) : undefined} />
-            ))}
-          </ul>
+          <div className="pack-warn">
+            <header>
+              <ShieldAlert size={20} aria-hidden />
+              <b>{tn(risky.length, "1 mod comes with a program", "{n} mods come with a program")}</b>
+            </header>
+            <p className="soft">{t("Do not run it unless the mod's author tells you to and you trust them. A program can steal passwords or delete files. Palm never starts it, but the mod may.")}</p>
+            <ul>
+              {risky.map((m) => (
+                <Warning key={m.uid} mod={m} scan={scans[m.uid]!} pick={pickOf(m.uid)} onPick={coming.includes(m) && !(run && !run.over) ? (p) => setPicks((all) => ({ ...all, [m.uid]: p })) : undefined} />
+              ))}
+            </ul>
+          </div>
         )}
         {odd.length > 0 && (
           <div className="note stack pack-odd">
@@ -825,11 +840,19 @@ function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
               <FileWarning size={16} aria-hidden /> {t("Unexpected files")}
             </b>
             <ul>
-              {odd.map((x) => (
-                <li key={x.mod + x.file}>
-                  <code className="path">{x.file}</code> <small>{x.mod}</small>
-                  <br />
-                  {t(x.why)}
+              {[...new Set(odd.map((x) => x.why))].map((why) => (
+                <li key={why}>
+                  {t(why)}
+                  {[...new Set(odd.filter((x) => x.why === why).map((x) => x.mod))].map((mod) => (
+                    <div key={mod}>
+                      <small>{mod}</small>{" "}
+                      {odd.filter((x) => x.why === why && x.mod === mod).map((x) => (
+                        <code key={x.file} className="path" title={x.file}>
+                          {x.file.split("/").pop()}{" "}
+                        </code>
+                      ))}
+                    </div>
+                  ))}
                 </li>
               ))}
             </ul>

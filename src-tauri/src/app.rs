@@ -681,7 +681,7 @@ impl App {
             let targets = library::targets(&r, &plan, game.as_deref())?;
             library::keep_own_settings(&mut plan, &targets, env.records);
             let report = compat::full(
-                &compat::Candidate { info: &s.info, plan: &plan, stage: &s.dir, targets: &targets, integrity: s.integrity, looked: Some(&s.looked) },
+                &compat::Candidate { info: &s.info, version: s.version.as_deref(), plan: &plan, stage: &s.dir, targets: &targets, integrity: s.integrity, looked: Some(&s.looked) },
                 env,
             );
             let installed = have.map(|x| x.version.clone().unwrap_or_else(|| "unknown version".into()));
@@ -1546,7 +1546,8 @@ impl App {
                 ensure!(i.state == downloads::State::Done, "This download has not finished");
                 let integrity = match &i.sha256 {
                     Some(want) => {
-                        ensure!(fsx::sha256_file(&i.path)?.eq_ignore_ascii_case(want), "The file changed after it was downloaded. Download it again.");
+                        // A file that is gone is explained below.
+                        ensure!(!i.path.exists() || fsx::sha256_file(&i.path)?.eq_ignore_ascii_case(want), "The file changed after it was downloaded. Download it again.");
                         Integrity::Verified
                     }
                     None => Integrity::NoChecksum,
@@ -1582,13 +1583,14 @@ impl App {
         let got = (|| {
         let file = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         if !path.exists() {
-            if let Some(id) = &download {
-                s.downloads.cancel(id); // nothing is left of it to install
-            }
             if let Some((threat, inner)) = defender::logged(&path) {
+                if let Some(id) = &download {
+                    s.downloads.cancel(id); // nothing is left of it to install
+                }
                 lock(&s.blocked).insert(info.uid.clone(), Blocked { file, inner, threat: Some(threat), version: version.clone(), from: origin(&info), sha256: None, published: false, own: own.clone() });
                 bail!(fsx::REMOVED);
             }
+            ensure!(download.is_none(), downloads::MOVED);
             bail!("{file} is no longer in its folder. It was moved or deleted, or Windows Security removed it: Protection history in Windows Security shows that. Download it again, or choose the file again.");
         }
         // The rest of the mod would be removed. A file of no listed mod only adds its own.
@@ -5214,6 +5216,19 @@ mod tests {
         let l = list(&[("v0.4.0", false), ("v0.4.0-rc.2", true)]);
         assert_eq!(offered(&l, "v0.4.0-rc.2").as_deref(), Some("v0.4.0"));
         assert_eq!(offered(&l, "v0.4.0"), None);
+    }
+
+    #[test]
+    fn a_download_deleted_while_palm_is_open_is_named_so_it_can_be_fetched_again() {
+        let t = tempfile::tempdir().unwrap();
+        let (data, file) = (t.path().join("data"), t.path().join("m.luau"));
+        fs::create_dir_all(&data).unwrap();
+        fs::write(&file, "x").unwrap();
+        let item = downloads::Item { id: "1".into(), info: ModInfo::default(), version: None, file: "m.luau".into(), url: "https://x/m.luau".into(), path: file.clone(), sha256: Some("ab".into()), size: 1, received: 1, state: downloads::State::Done, error: None, speed: 0, etag: None, added: String::new() };
+        fsx::write_json(&data.join("downloads.json"), &[item]).unwrap();
+        let app = App::open(data, false, &|| Box::new(|_| {})).unwrap();
+        fs::remove_file(file).unwrap();
+        assert_eq!(app.prepare_now(From::Download("1".into())).err().unwrap().to_string(), downloads::MOVED);
     }
 
     #[tokio::test]

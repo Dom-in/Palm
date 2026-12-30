@@ -87,6 +87,9 @@ impl std::fmt::Display for Lost {
 }
 impl std::error::Error for Lost {}
 
+/// Word for word as in install.ts, which then downloads the file again.
+pub const MOVED: &str = "The downloaded file was moved or deleted";
+
 enum End {
     Done,
     Stopped(u8),
@@ -105,7 +108,7 @@ impl Downloads {
             }
             if i.state == State::Done && !i.path.exists() {
                 i.state = State::Failed;
-                i.error = Some("The downloaded file was moved or deleted".into());
+                i.error = Some(MOVED.into());
                 i.received = 0;
             }
         }

@@ -302,6 +302,7 @@ fn runner_finding(info: &ModInfo, r: Option<&Runner>, out: &mut Report) {
 /// Checks possible before download, from listing details alone.
 pub fn before_download(info: &ModInfo, env: &Env) -> Report {
     let mut out = Report::default();
+    crashes(&info.uid, info.version.as_deref(), &mut out);
     runner_ready(env, &mut out);
     if let Some(why) = policy::refused(info) {
         out.add(Level::Block, Basis::Checked, "Palm does not install this kind of mod", why);
@@ -412,8 +413,20 @@ fn hotkeys(mine: &[String], info: &ModInfo, env: &Env, installing: bool, out: &m
     f.risk("One key press may set off both mods.").advice("Change the key in one of them: Your mods, open the mod, Mod settings.");
 }
 
+/// Mods that were on in every crash report of one kind and in no other, with the version it was. Another version is not warned about.
+const CRASHES: &[(&str, &str)] = &[("github:hemmer-zsy/kerosene-nude-plus", "1.0")];
+
+fn crashes(uid: &str, version: Option<&str>, out: &mut Report) {
+    if CRASHES.iter().any(|(m, v)| *m == uid && version.is_none_or(|have| crate::plan::cmp_version(have, v).is_eq())) {
+        out.add(Level::Warn, Basis::Testers, "Reported to crash the game for some players", "This mod was on each time the same crash was reported to Palm. That does not prove it is the cause.")
+            .risk("The game may crash.")
+            .advice("If the game crashes, turn this mod off first.");
+    }
+}
+
 pub struct Candidate<'a> {
     pub info: &'a ModInfo,
+    pub version: Option<&'a str>,
     pub plan: &'a Plan,
     pub stage: &'a Path,
     pub targets: &'a [PathBuf],
@@ -428,6 +441,7 @@ pub fn full(c: &Candidate, env: &Env) -> Report {
     runner_ready(env, &mut out);
     let Some(r) = env.runner else { return out.close() };
     let plan = c.plan;
+    crashes(&c.info.uid, c.version, &mut out);
 
     // Whatever else its author puts beside it, such as VISE Manager: an update to that would remove VISE.
     if c.info.uid == crate::foundation::VISE && plan.framework.as_deref() != Some("vise") {
@@ -893,6 +907,7 @@ pub fn health(rec: &Record, env: &Env) -> Report {
         out.add(Level::Unknown, Basis::None, "In a different runner folder", format!("Installed in {}, which is not the folder chosen in Settings.", rec.runner_dir.display()));
         return out.close();
     };
+    crashes(&rec.info.uid, rec.version.as_deref(), &mut out);
     let vise = r.vise.as_ref();
     let has = |n: &str| match n {
         "vise" => vise.is_some_and(|v| v.enabled),
@@ -1074,7 +1089,7 @@ mod tests {
         let targets = library::targets(&r, &plan, None).unwrap();
         let found = runner::scan(&r);
         full(
-            &Candidate { info: &info, plan: &plan, stage: &stage, targets: &targets, integrity: Integrity::Verified, looked: None },
+            &Candidate { info: &info, version: None, plan: &plan, stage: &stage, targets: &targets, integrity: Integrity::Verified, looked: None },
             &Env::new(Some(&r), build, &[], &found),
         )
     }
@@ -1105,7 +1120,7 @@ mod tests {
         let targets = library::targets(&r, &plan, None).unwrap();
         let info = ModInfo { uid: "t:a".into(), ..Default::default() };
         let look = |r: &Runner, plan: &Plan, records: &[Record]| {
-            full(&Candidate { info: &info, plan, stage: &stage, targets: &targets, integrity: Integrity::Verified, looked: None }, &Env::new(Some(r), None, records, &[]))
+            full(&Candidate { info: &info, version: None, plan, stage: &stage, targets: &targets, integrity: Integrity::Verified, looked: None }, &Env::new(Some(r), None, records, &[]))
         };
         assert!(!look(&r, &plan, &[]).findings.iter().any(|f| f.title.contains("ScriptHook")));
         plan.needs.scripthook = true;
@@ -1182,6 +1197,23 @@ mod tests {
         assert!(r.verdict == Verdict::Green && has(&r, Level::Unknown, "Replaces files already there"));
         let r = check(put, &[("mods/a.asi", "MZ"), ("mods/a.ini", "mine")], None, ModInfo::default());
         assert!(!has(&r, Level::Unknown, "Replaces files already there"));
+    }
+
+    #[test]
+    fn a_mod_seen_in_the_same_crash_again_and_again_is_warned_about_in_that_version_only() {
+        let title = "Reported to crash";
+        let warned = |uid: &str, v: Option<&str>| {
+            let mut out = Report::default();
+            crashes(uid, v, &mut out);
+            has(&out, Level::Warn, title)
+        };
+        let bad = "github:hemmer-zsy/kerosene-nude-plus";
+        assert!(warned(bad, Some("v1.0")) && warned(bad, None));
+        assert!(!warned(bad, Some("v1.1")) && !warned("github:a/b", Some("v1.0")));
+        let info = ModInfo { uid: bad.into(), ..Default::default() };
+        let r = check(|_| {}, &[("mods/a.luau", "x")], None, info.clone());
+        assert!(r.verdict != Verdict::Green && has(&r, Level::Warn, title));
+        assert!(has(&before_download(&info, &Env::new(None, None, &[], &[])), Level::Warn, title));
     }
 
     #[test]
@@ -1327,7 +1359,7 @@ mod tests {
         let targets = library::targets(&r, &plan, None).unwrap();
         let info = recs[0].info.clone();
         let run = |recs: &[Record]| {
-            full(&Candidate { info: &info, plan: &plan, stage: &stage, targets: &targets, integrity: Integrity::Verified, looked: None }, &Env::new(Some(&r), None, recs, &[]))
+            full(&Candidate { info: &info, version: None, plan: &plan, stage: &stage, targets: &targets, integrity: Integrity::Verified, looked: None }, &Env::new(Some(&r), None, recs, &[]))
         };
         assert!(has(&run(&recs), Level::Warn, "Replaces your changed files"));
         recs[0].files[0].sha256 = fsx::sha256_file(&recs[0].files[0].path).unwrap();
@@ -1548,7 +1580,7 @@ mod tests {
                     let targets = library::targets(&r, &plan, None).unwrap();
                     let found = runner::scan(&r);
                     let report = full(
-                        &Candidate { info: &info, plan: &plan, stage: &stage, targets: &targets, integrity: Integrity::Verified, looked: Some(&looked) },
+                        &Candidate { info: &info, version: None, plan: &plan, stage: &stage, targets: &targets, integrity: Integrity::Verified, looked: Some(&looked) },
                         &Env::new(Some(&r), Some("1.0.2.1"), &recs, &found),
                     );
                     let asks: Vec<_> = report.findings.iter().filter(|f| f.level >= Level::Warn).map(|f| format!("{:?} {}", f.level, f.title)).collect();
