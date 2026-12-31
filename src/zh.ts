@@ -2483,6 +2483,27 @@ export const zh: Record<string, string> = {
   "Anyways, I have done about everything I can to reduce warnings, but I'm not going to bypass Windows Security or tell you how to do that. That's something you can do on your own, and you take the risk.": "总之，为了减少警告，我能做的基本都做了，但我不会绕过 Windows 安全中心，也不会告诉你们怎么做。你们可以自己去做，风险自负。",
   "I still don't think you should download any mod that has a program, but you can if you really trust the author.": "我仍然认为不应该下载任何带有程序的模组，但如果你真的信任作者，也可以下载。",
   "Have a good day/night, Palm users, and thank you for all the support!": "祝各位 Palm 用户日安、晚安，感谢大家一直以来的支持！",
+
+  // —— 服务器 ——
+  "Servers": "服务器",
+  "Public servers of AmericasM, a multiplayer for GTA VI. It is a program of its own: Join opens it, and it starts the game with its own runner and settings, not with the ones set up in Palm.": "AmericasM 的公开服务器。AmericasM 是 GTA VI 的多人联机程序，独立于 Palm：点击“加入”会打开它，它使用自己的运行器和设置启动游戏，而不是 Palm 中设置的那些。",
+  "AmericasM is not installed on this PC.": "这台电脑上没有安装 AmericasM。",
+  "Search servers": "搜索服务器",
+  "Only players its owner let in can join": "只有服主允许的玩家才能加入",
+  "Whitelist": "白名单",
+  "Full": "已满",
+  "Players and places": "玩家数和名额",
+  "Join": "加入",
+  "Join {name}": "加入 {name}",
+  "AmericasM opens and connects by itself.": "AmericasM 会打开并自动连接。",
+  "No servers match": "没有匹配的服务器",
+  "Try fewer or other words.": "试试更少或其他的词。",
+  "No servers right now": "目前没有服务器",
+  "AmericasM lists no public servers at the moment.": "AmericasM 目前没有列出公开服务器。",
+  "The servers could not be loaded": "无法加载服务器",
+  "Loading the servers…": "正在加载服务器…",
+  "The server list of AmericasM could not be read. Try again later.": "无法读取 AmericasM 的服务器列表。请稍后重试。",
+  "This is no server of AmericasM": "这不是 AmericasM 的服务器",
 };
 
 // 中文大多不需要按原文正则改写；未命中时由英文原文直出。

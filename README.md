@@ -112,7 +112,7 @@ Palm updates itself when it starts. Every update is checked against Palm's signi
 | Your mods (`Ctrl I`) | VISE and ViceHook on top, with their menus and switches, then every mod as a tile or in a list, with the tabs All mods, Enabled, Disabled and Updates, a search, a type filter and sorting. A tile shows the installed version, a waiting update and possible problems, and links to the mod's page and settings. Click it for everything else. The list also shows mod sets and files put there by hand. Tools holds mod sets, loaders, files put there by hand, and sharing or copying your list |
 | Key bindings | Which mod uses which key, keys two mods share, changing a key in place, and switching single keys or controller buttons off |
 | Downloads | Progress, pause, resume, cancel, retry, one by one or all at once |
-| Runners | Switch between the supported runners, Shadder, LMB, Suspect, Vodka Continued and Tequila, set each one up, open its program, mods and saves folders, copy mods across. A **Custom folder** installs into any folder you choose; Palm only copies, backs up and removes files there, and cannot start the game, read saves or say whether mods work. A folder that holds Vodka is the exception: there all of that still works |
+| Runners | Switch between the supported runners, Shadder, LMB, Suspect, Vodka Continued and Tequila, set each one up, open its program, mods and saves folders, copy mods across. A **Custom folder** installs into any folder you choose; Palm only copies, backs up and removes files there, and cannot start the game, read saves or say whether mods work. A folder that holds Vodka is the exception: there all of that still works. The tab **Servers** lists the public servers of [AmericasM](https://americasm.tech), a multiplayer that is a program of its own, and opens the one you join in the AmericasM on your PC |
 | Settings | Folders, sources, launcher, colours, sounds, game save copies, backups and undo, and the log |
 | FAQ (under Play) | The Help Center: answers and step-by-step fixes by topic, with a search and buttons that open the page an answer talks about |
 
@@ -234,6 +234,8 @@ How the inbox works and how to set one up is in [reports/README.md](reports/READ
 
 **Modpacks** asks Palm's modpack server for the list when you open the page. When you publish, only the list of mods, your texts and the creator name you choose are sent, never mod files. When Palm starts, it asks the same server how many stars the mods have. While it is open, it stays connected to that server, which counts these connections for the number of active people beside its name. Nothing about you or your mods is sent for that, and nothing is kept once Palm closes. When you star a mod or a modpack, Palm sends which one, with a random key made on your PC, so each person counts once. How the server works is in [modpacks/README.md](modpacks/README.md).
 
+**Servers**, under Runners, asks americasm.tech for the public server list of AmericasM when you open it or press Refresh, at most once a minute, and never when Palm starts. Nothing about you or your mods is sent.
+
 </details>
 
 <details>
@@ -343,6 +345,7 @@ src-tauri/src/
   keys.rs        reads hotkeys from settings files
   policy.rs      what Palm declines to list or install
   modpacks.rs    community modpacks: publish, compare, look for programs
+  servers.rs     public servers of AmericasM, and the link that opens one
   library.rs     install, update, uninstall, switch, undo, records
   foundation.rs  VISE and ViceHook as packages, with the mods that need them
   known.rs       recognises files put there by hand; sources/known_files.json

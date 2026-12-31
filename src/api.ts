@@ -401,7 +401,13 @@ export type Assessed = Omit<PackProgram, "left_out"> & { sha256: string; class: 
 /** What a mod's download holds. "later": only known once downloaded. "hand": the user downloads it on its site. */
 export type Scan = { state: "clean" | "programs" | "later" | "hand" | "gone" | "failed"; why: string | null; version: string | null; size: number; sha256: string | null; programs: PackProgram[]; odd: { file: string; why: string; /** Palm does not install it. */ left_out: boolean }[]; allowed: boolean };
 
+/** A public server of AmericasM. Its texts are its owner's, already shortened and cleaned. */
+export type Server = { id: string; name: string; about: string; tags: string[]; players: number; places: number; whitelist: boolean };
+export type Servers = { servers: Server[]; fetchedAt: number; stale: boolean; /** Whether AmericasM is on this PC. */ installed: boolean };
+
 export const api = {
+  servers: () => invoke<Servers>("servers_list"),
+  serverJoin: (id: string) => invoke<void>("server_join", { id }),
   packsList: (q: string, runner: string, intensity: string, sort: string, page: number) => invoke<{ packs: Pack[]; more: boolean; total: number }>("packs_list", { q, runner, intensity, sort, page }),
   stars: () => invoke<Stars>("stars"),
   starsMine: () => invoke<Stars>("stars_mine"),

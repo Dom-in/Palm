@@ -2413,6 +2413,7 @@ body {
 /* Runners: one compact card each. */
 .runners {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 .panel.run-list {
@@ -2452,6 +2453,18 @@ body {
 }
 .run-list .problems {
   margin: 0 0 10px;
+}
+.run-list .server-about {
+  margin: -4px 0 12px 18px;
+  overflow-wrap: anywhere;
+}
+.run-list .tag {
+  flex: none;
+}
+.run-list .server-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .run-head {
   margin: 6px 0 -4px;

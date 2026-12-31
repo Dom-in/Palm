@@ -2478,6 +2478,27 @@ export const de: Record<string, string> = {
   "Anyways, I have done about everything I can to reduce warnings, but I'm not going to bypass Windows Security or tell you how to do that. That's something you can do on your own, and you take the risk.": "Jedenfalls habe ich so ziemlich alles getan, was ich kann, um die Warnungen zu verringern. Aber ich werde Windows-Sicherheit nicht umgehen und euch auch nicht sagen, wie das geht. Das könnt ihr selbst tun, und das Risiko tragt ihr.",
   "I still don't think you should download any mod that has a program, but you can if you really trust the author.": "Ich finde weiterhin, dass ihr keinen Mod mit einem Programm herunterladen solltet, aber ihr könnt es, wenn ihr dem Autor wirklich vertraut.",
   "Have a good day/night, Palm users, and thank you for all the support!": "Einen schönen Tag oder eine gute Nacht, liebe Palm-Nutzer, und danke für all die Unterstützung!",
+
+  // Servers
+  "Servers": "Server",
+  "Public servers of AmericasM, a multiplayer for GTA VI. It is a program of its own: Join opens it, and it starts the game with its own runner and settings, not with the ones set up in Palm.": "Öffentliche Server von AmericasM, einem Multiplayer für GTA VI. Es ist ein eigenes Programm: „Beitreten“ öffnet es, und es startet das Spiel mit eigenem Runner und eigenen Einstellungen, nicht mit denen aus Palm.",
+  "AmericasM is not installed on this PC.": "AmericasM ist auf diesem PC nicht installiert.",
+  "Search servers": "Server suchen",
+  "Only players its owner let in can join": "Nur Spieler, die der Betreiber zugelassen hat, können beitreten",
+  "Whitelist": "Whitelist",
+  "Full": "Voll",
+  "Players and places": "Spieler und Plätze",
+  "Join": "Beitreten",
+  "Join {name}": "{name} beitreten",
+  "AmericasM opens and connects by itself.": "AmericasM öffnet sich und verbindet von selbst.",
+  "No servers match": "Kein Server passt",
+  "Try fewer or other words.": "Versuch es mit weniger oder anderen Wörtern.",
+  "No servers right now": "Gerade keine Server",
+  "AmericasM lists no public servers at the moment.": "AmericasM listet zurzeit keine öffentlichen Server.",
+  "The servers could not be loaded": "Die Server konnten nicht geladen werden",
+  "Loading the servers…": "Server werden geladen…",
+  "The server list of AmericasM could not be read. Try again later.": "Die Serverliste von AmericasM konnte nicht gelesen werden. Versuch es später noch einmal.",
+  "This is no server of AmericasM": "Das ist kein Server von AmericasM",
 };
 
 /** Texts with variable parts that come from the app's core: the English pattern, then the German with $1, $2. */

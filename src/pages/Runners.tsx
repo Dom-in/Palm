@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronDown, Copy, FolderOpen, TriangleAlert } from "lucide-react";
 import { api, pickFolder, pickRunner, type RunnerTarget } from "../api";
 import { Button, Head, Tabs, useStore } from "../ui";
 import { Saves } from "./Saves";
+import { Servers } from "./Servers";
 import { Transfer } from "./Transfer";
 import { CONTINUED, isVodka, VodkaNote, VODKA } from "./Vodka";
 import { en, t, tn, tr } from "../i18n";
@@ -220,7 +221,14 @@ function Add({ slot, onCopy }: { slot: Slot; onCopy: (from: string, to: string) 
 /** Choose the runner Palm installs to, see its folders, and set up more. */
 export function Runners() {
   const s = useStore();
-  const [tab, setTab] = useState("runners");
+  const wanted = s.views.runners;
+  const [tab, setTab] = useState(wanted || "runners");
+  // Quick search names a tab once. From the menu this page opens on the runners.
+  useEffect(() => {
+    if (!wanted) return;
+    setTab(wanted);
+    s.setView("runners", "");
+  }, [wanted]);
   const [copying, setCopying] = useState<{ from: string; to: string } | null>(null);
   const slots = KINDS.map((slot) => ({ slot, target: s.boot.targets.find((x) => base(x.name) === slot[0] && (slot[3] === undefined || x.test === slot[3])) }));
   const missing = slots.filter((x) => !x.target && x.slot[0] !== "Vodka");
@@ -237,11 +245,14 @@ export function Runners() {
         items={[
           ["runners", t("Runners")],
           ["saves", t("Saves")],
+          ["servers", t("Servers")],
         ]}
       />
       <div className="page-swap runners" key={tab}>
         {tab === "saves" ? (
           <Saves />
+        ) : tab === "servers" ? (
+          <Servers />
         ) : (
           <>
             {rows(false).length > 0 && <ul className="panel run-list">{rows(false)}</ul>}

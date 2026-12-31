@@ -24,6 +24,7 @@ export function Finder({ onClose }: { onClose: () => void }) {
     { name: t("Modpacks"), kind: t("Page"), go: () => s.go("modpacks") },
     { name: t("Your mods (Installed)"), kind: t("Page"), go: () => s.go("installed") },
     { name: t("Downloads"), kind: t("Page"), go: () => s.go("downloads") },
+    { name: t("Servers"), kind: t("Page"), go: () => s.go("runners", "servers") },
     { name: t("Key bindings"), kind: t("Page"), go: () => s.go("keys") },
     { name: t("Help Center"), kind: t("Page"), go: () => s.go("help") },
     ...SETTINGS.map(([id, name]) => ({ name: t(name), kind: t("Settings"), go: () => s.go("settings", id) })),
