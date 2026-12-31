@@ -684,6 +684,17 @@ impl Library {
         for f in &files {
             ensure!(!records.iter().any(|x| x.owns(&f.path)), "Palm already tracks {}", f.path.display());
         }
+        // Files no loader reads by itself, such as a script's library: known when Palm installed the same mod in another runner.
+        for (x, f) in records.iter().filter(|x| x.info.uid == info.uid && x.runner_dir != r.dir).flat_map(|x| x.files.iter().map(move |f| (x, f))) {
+            let Ok(rel) = f.path.strip_prefix(&x.runner_dir) else { continue };
+            let path = r.dir.join(rel);
+            if f.slot.is_some() || f.game || !path.is_file() || files.iter().any(|o| o.path == path) || records.iter().any(|o| o.owns(&path)) {
+                continue;
+            }
+            if fsx::sha256_file(&path)? == f.sha256 {
+                files.push(RecFile { path, backup: None, ..f.clone() });
+            }
+        }
         if let Some(rec) = records.iter_mut().find(|x| x.info.uid == info.uid && x.runner_dir == r.dir) {
             rec.files.extend(files);
             rec.needs.extend(needs.into_iter().filter(|n| !rec.needs.contains(n)).collect::<Vec<_>>());
@@ -1177,6 +1188,36 @@ mod tests {
         assert!(!f.p("mods/radio.asi").exists());
         let set = f.lib.store.sets().remove(0);
         assert_eq!(fs::read_to_string(&set.files[0].copy).unwrap(), "MZ radio");
+    }
+
+    #[test]
+    fn a_mod_by_hand_brings_the_helper_files_palm_knows_from_another_runner() {
+        let f = Fx::new();
+        let r = f.runner();
+        let info = ModInfo { uid: "github:a/c".into(), name: "C".into(), ..Default::default() };
+        fs::create_dir_all(f.p("scripts/lib")).unwrap();
+        for (name, text) in [("scripts/c.luau", "x"), ("scripts/lib/c_help.luau", "y"), ("scripts/lib/c_changed.luau", "mine")] {
+            fs::write(f.p(name), text).unwrap();
+        }
+        let find = || runner::scan(&r).into_iter().filter(|m| m.name == "c.luau").collect::<Vec<_>>();
+        let mut other = f.lib.adopt(&r, &find(), info.clone(), None, false).unwrap();
+        let old = f.p("elsewhere");
+        for name in ["c_help.luau", "c_changed.luau"] {
+            let sha256 = fsx::sha256_file(&f.p("scripts/lib/c_help.luau")).unwrap();
+            other.files.push(RecFile { path: f.p("scripts/lib").join(name), sha256, slot: None, backup: None, game: false });
+        }
+        for x in &mut other.files {
+            x.path = old.join(x.path.strip_prefix(&r.dir).unwrap());
+        }
+        other.runner_dir = old;
+        f.lib.save(&[other]).unwrap();
+
+        let rec = f.lib.adopt(&r, &find(), info, None, false).unwrap();
+        assert_eq!(rec.files.len(), 2, "the script and its unchanged helper");
+        f.lib.uninstall(&rec.id, false, &|_, _, _| {}).unwrap();
+        assert!(!f.p("scripts/c.luau").exists() && !f.p("scripts/lib/c_help.luau").exists());
+        assert!(f.p("scripts/lib/c_changed.luau").exists(), "a file with other contents is not the mod's");
+        assert_eq!(f.lib.load().unwrap().len(), 1, "the other runner keeps its mod");
     }
 
     #[test]

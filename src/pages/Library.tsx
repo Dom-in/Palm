@@ -543,6 +543,9 @@ export function Library() {
   const waiting = s.installed.filter((m) => s.updates?.updates[m.record.id] && !s.jobs[m.record.info.uid] && !(s.boot.settings.loadersByHand && m.record.framework));
   const picked = s.installed.find((m) => m.record.id === shown);
   const strays = spots.length + loose.length;
+  // A mod Palm recognises still loads in the game, so it shows in every look and in a search, not only as a count.
+  const byHand = view === "all" && !kind ? loose.filter((f) => (f.known || words.length || (top && look === "rows")) && words.every((w) => `${f.known?.name ?? ""} ${f.name}`.toLowerCase().includes(w))) : [];
+  const uncounted = strays - byHand.length;
   const none: Record<string, [string, string]> = {
     enabled: [t("No mods are enabled"), t("Turn a mod on and it shows up here once your runner loads it.")],
     disabled: [t("No mods are disabled"), t("Mods you turn off wait here until you want them back.")],
@@ -701,10 +704,10 @@ export function Library() {
           </section>
         )}
         {top && look === "rows" && <Sets />}
-        {top && look === "rows" && <Unmanaged list={loose} />}
-        {view === "all" && strays > 0 && !words.length && !kind && !(top && look === "rows") && (
+        <Unmanaged list={byHand} />
+        {view === "all" && uncounted > 0 && !words.length && !kind && !(top && look === "rows") && (
           <button type="button" className="strays" onClick={() => show("folders")}>
-            <FolderSearch size={16} aria-hidden /> {tn(strays, "1 file in your mod folders is not managed by Palm yet", "{n} files in your mod folders are not managed by Palm yet")}
+            <FolderSearch size={16} aria-hidden /> {tn(uncounted, "1 file in your mod folders is not managed by Palm yet", "{n} files in your mod folders are not managed by Palm yet")}
           </button>
         )}
         {list.length > 0 && look === "rows" ? (
@@ -719,7 +722,7 @@ export function Library() {
               <Tile key={m.record.id} mod={m} update={view === "updates"} onOpen={() => setShown(m.record.id)} />
             ))}
           </div>
-        ) : tabs[view].length && !top ? (
+        ) : byHand.length ? null : tabs[view].length && !top ? (
           <Empty title={t("No mods match")} text={t("Try fewer words, another type or another tab.")}>
             <Button
               onClick={() => {
